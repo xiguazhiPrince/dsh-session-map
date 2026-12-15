@@ -37,6 +37,7 @@ import { installMcpApprovalClient } from '../mcp-manager/approval-overlay'
 import { createMcpSessionChip } from '../mcp-manager/session-chip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installBtw } from '../btw'
+import { installModelProvider } from '../model-provider'
 import { createGitWorkspaceRuntime, createGitWorkspaceSettings } from '../git-workspace/client'
 import { installGitRightbarPage, installGitWindowPanel } from '../git-workspace/window'
 import { installQuoteToChat } from '../quote-to-chat'
@@ -144,6 +145,10 @@ export function apply(ctx: Context): void {
   // 引用块 / 围栏代码插入当前会话输入框。它挂在文档预览的工具栏插槽上，
   // 自己负责样式与选区浮层。
   installQuoteToChat(ctx)
+
+  // 输入框底部的供应商文本：在模型按钮左侧单独显示供应商，不改模型按钮
+  // 本身，也不覆盖模型标签插槽。
+  installModelProvider(ctx)
 
   // The product has no `styles` service outside the dynamic runtime, so the
   // sheet is a string this effect owns: one element, removed with the fiber.
