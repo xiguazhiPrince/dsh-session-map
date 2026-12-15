@@ -6,6 +6,11 @@ import type { Context } from '@deepseek-ai/cordis'
 import { installMcpToolGate, mcpGateHealth, reloadGatePolicy } from './gate'
 import { readApprovalAudit } from './approval-audit'
 import { answerPendingApproval, clearPendingApprovals, listPendingApprovals } from './approval-broker'
+import {
+  resetSessionVisibilityForTests,
+  setDefaultEnabled,
+  setSessionHidden,
+} from './session-visibility'
 import { readPolicy } from './policy'
 import { writePolicy } from './policy'
 
@@ -20,9 +25,12 @@ import { writePolicy } from './policy'
 function harness(
   toolNames: readonly string[],
   api: 'getAll' | 'definitions' | 'none' = 'getAll',
+  agentId?: string,
+  extraServices: Readonly<Record<string, unknown>> = {},
 ) {
   const listeners = new Map<string, Array<(...args: unknown[]) => unknown>>()
   const calls: string[][] = []
+  const guards: Array<(exec: { readonly name: string; readonly agent?: { readonly id?: unknown } }) => unknown> = []
 
   const emit = (name: string, ...args: unknown[]): void => {
     for (const listener of listeners.get(name) ?? []) listener(...args)
@@ -51,13 +59,23 @@ function harness(
         emit('tools/change')
       }
     },
-    guard: () => (): void => undefined,
+    guard: (guard: (exec: { readonly name: string; readonly agent?: { readonly id?: unknown } }) => unknown) => {
+      guards.push(guard)
+      return (): void => undefined
+    },
   }
 
-  const agent = { ctx: { get: (name: string) => (name === 'tools' ? service : undefined) } }
+  const agent = {
+    ...agentId === undefined ? {} : { id: agentId },
+    ctx: { get: (name: string) => (name === 'tools' ? service : undefined) },
+  }
   const agents = { list: () => [agent] }
   const scope = {
-    get: (name: string) => (name === 'tools' ? service : name === 'agents' ? agents : undefined),
+    get: (name: string) => (name === 'tools'
+      ? service
+      : name === 'agents'
+        ? agents
+        : extraServices[name]),
     on,
     inject: (_deps: readonly string[], callback: (inner: unknown) => void) => { callback(scope) },
     effect: (callback: () => unknown) => { callback() },
@@ -70,6 +88,8 @@ function harness(
 
   return {
     calls,
+    guards,
+    agent,
     scope,
     emit,
     call,
@@ -83,13 +103,24 @@ function auditDirOf(dir: string): string {
   return join(dir, 'approvals')
 }
 
+/**
+ * Temp profile whose stored default keeps MCP visible unless a Session hides
+ * it; the opt-in policy has its own test below.
+ */
+async function gateDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+  await setDefaultEnabled(dir, true)
+  return dir
+}
+
 afterEach(() => {
+  resetSessionVisibilityForTests()
   clearPendingApprovals()
 })
 
 describe('custom approval takeover', () => {
   it('holds an ask until the card answers, and rejects with deny', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -147,7 +178,7 @@ describe('custom approval takeover', () => {
   })
 
   it('writes allow and proceeds when the card answers always', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -200,7 +231,7 @@ describe('custom approval takeover', () => {
   })
 
   it('fails closed when the asked audit cannot be written', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -238,7 +269,7 @@ describe('custom approval takeover', () => {
   })
 
   it('fails closed when the decided audit cannot be written for a grant', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -281,7 +312,7 @@ describe('custom approval takeover', () => {
   })
 
   it('cancels the call when it is aborted while the card is open', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -322,7 +353,7 @@ describe('custom approval takeover', () => {
 
 describe('installMcpToolGate', () => {
   it('does not re-enter itself when restrict() emits tools/change synchronously', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -346,7 +377,7 @@ describe('installMcpToolGate', () => {
   })
 
   it('still reads the legacy definitions() registry API', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -363,7 +394,7 @@ describe('installMcpToolGate', () => {
   })
 
   it('hides a tool the policy never named, not only the ones written down', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -383,7 +414,7 @@ describe('installMcpToolGate', () => {
   })
 
   it('hides exactly the denied tools when everything else is allowed', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -413,7 +444,7 @@ describe('installMcpToolGate', () => {
   })
 
   it('keeps the last restriction when the registry read fails', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await writePolicy(dir, {
         version: 1,
@@ -443,7 +474,7 @@ describe('installMcpToolGate', () => {
   })
 
   it('reports health instead of hiding the failure when no read exists', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await reloadGatePolicy(dir)
       const h = harness(['mcp__srv__a'], 'none')
@@ -456,12 +487,221 @@ describe('installMcpToolGate', () => {
   })
 
   it('leaves a profile with no policy completely alone', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-mcp-gate-'))
+    const dir = await gateDir()
     try {
       await reloadGatePolicy(dir)
       const { calls, scope } = harness(['mcp__srv__a'])
       installMcpToolGate(scope as unknown as Context, dir)
       expect(calls).toEqual([])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('session visibility gate', () => {
+  it('hides every tool of a server this Session hid, and lifts it again', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(
+        ['mcp__grafana__query', 'mcp__dbx__sql', 'bash'],
+        'getAll',
+        'sess-visible',
+      )
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+
+      await setSessionHidden(dir, 'sess-visible', ['grafana'])
+      expect(h.calls.at(-1)).toEqual(['mcp__grafana__query'])
+
+      const before = h.calls.length
+      await setSessionHidden(dir, 'sess-visible', [])
+      // Lifting a restriction disposes it; an empty deny list never calls
+      // restrict() again, because the registry refuses an empty filter.
+      expect(h.disposals()).toBeGreaterThanOrEqual(1)
+      expect(h.calls.length).toBe(before)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps the profile-wide deny next to the Session hidden server', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { dbx: { fallback: 'deny', tools: { sql: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+
+      const h = harness(
+        ['mcp__dbx__sql', 'mcp__dbx__other', 'mcp__grafana__query'],
+        'getAll',
+        'sess-both',
+      )
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-both', ['grafana'])
+
+      expect(h.calls.at(-1)).toEqual(['mcp__dbx__other', 'mcp__grafana__query'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('refuses a call to a hidden server even for a step that already declared it', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(['mcp__grafana__query'], 'getAll', 'sess-guard')
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-guard', ['grafana'])
+
+      const guard = h.guards[0]
+      expect(guard).toBeDefined()
+      const denied = guard!({ name: 'mcp__grafana__query', agent: { id: 'sess-guard' } }) as
+        | { readonly reason?: string }
+        | undefined
+      expect(denied?.reason).toContain('grafana')
+      // Another Session is untouched by that setting.
+      expect(guard!({ name: 'mcp__grafana__query', agent: { id: 'sess-other' } })).toBeUndefined()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('hides every MCP tool for a Session following the default-off policy', async () => {
+    const dir = await gateDir()
+    try {
+      await setDefaultEnabled(dir, false)
+      const h = harness(['mcp__grafana__query', 'read'], 'getAll', 'sess-default')
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      h.emit('tools/change')
+      expect(h.calls.at(-1)).toEqual(['mcp__grafana__query'])
+
+      const guard = h.guards[0]
+      const denied = guard!({ name: 'mcp__grafana__query', agent: { id: 'sess-default' } }) as
+        | { readonly reason?: string }
+        | undefined
+      expect(denied?.reason).toContain('默认不启用')
+      // Non-MCP tools and other Sessions stay untouched.
+      expect(guard!({ name: 'read', agent: { id: 'sess-default' } })).toBeUndefined()
+      expect(h.calls.at(-1)).not.toContain('read')
+
+      // An explicit empty entry lifts the default for this Session.
+      await setSessionHidden(dir, 'sess-default', [])
+      expect(h.disposals()).toBeGreaterThan(0)
+      expect(guard!({ name: 'mcp__grafana__query', agent: { id: 'sess-default' } })).toBeUndefined()
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('applies the setting to an Agent created after the toggle', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(['mcp__grafana__query'], 'getAll', 'sess-first')
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-later', ['grafana'])
+
+      const toolsService = h.scope.get('tools')
+      const later = {
+        id: 'sess-later',
+        ctx: { get: (name: string) => (name === 'tools' ? toolsService : undefined) },
+      }
+      await h.call('agent/created', { agent: later })
+      expect(h.calls.at(-1)).toEqual(['mcp__grafana__query'])
+      expect(mcpGateHealth().active).toBe(true)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('session visibility ordering', () => {
+  it('refuses a hidden ask tool before opening the approval card', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'allow', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+
+      const h = harness(['mcp__srv__b'], 'getAll', 'sess-hidden-ask')
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-hidden-ask', ['srv'])
+
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const result = (await h.call(
+        'tools/pre-execute',
+        {
+          name: 'mcp__srv__b',
+          arguments: {},
+          agent: { id: 'sess-hidden-ask', inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      ))[0] as { readonly kind?: string; readonly reason?: string }
+
+      expect(result.kind).toBe('deny')
+      expect(result.reason).toContain('srv')
+      expect(next).not.toHaveBeenCalled()
+      expect(listPendingApprovals('sess-hidden-ask')).toHaveLength(0)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('forgets a disposed Agent instead of restricting it again', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(['mcp__grafana__query'], 'getAll', 'sess-disposed')
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+
+      await h.call('agent/disposed', { agent: h.agent })
+      const before = h.calls.length
+      await setSessionHidden(dir, 'sess-disposed', ['grafana'])
+      // The disposed Agent is still what `agents.list()` returns in this
+      // harness; a late re-apply would add a restriction for it.
+      expect(h.calls.length).toBe(before)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('ambiguous server names', () => {
+  const manager = {
+    list: () => [{ name: 'a' }, { name: 'a__b' }],
+  }
+
+  it('leaves a longer server visible when only the shorter name is hidden', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(
+        ['mcp__a__x', 'mcp__a__b__y'],
+        'getAll',
+        'sess-short',
+        { mcpManager: manager },
+      )
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-short', ['a'])
+      expect(h.calls.at(-1)).toEqual(['mcp__a__x'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('hides the longer server when that is the hidden one', async () => {
+    const dir = await gateDir()
+    try {
+      const h = harness(
+        ['mcp__a__x', 'mcp__a__b__y'],
+        'getAll',
+        'sess-long',
+        { mcpManager: manager },
+      )
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      await setSessionHidden(dir, 'sess-long', ['a__b'])
+      expect(h.calls.at(-1)).toEqual(['mcp__a__b__y'])
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

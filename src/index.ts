@@ -34,6 +34,7 @@ import { installGitWorkspaceHost } from './git-workspace/host'
 import { installMcpToolGate } from './mcp-manager/gate'
 import { resolveProfileDir } from './mcp-manager/host'
 import { installMcpManagerHost } from './mcp-manager/host'
+import { installSessionVisibility } from './mcp-manager/session-visibility'
 import { installSessionForkHost } from './session-map/host-forks'
 import { installSessionLineageHost } from './session-map/host-lineage'
 import { installSkillCatalogHost } from './skill-catalog/host'
@@ -41,6 +42,11 @@ import { installUsageStatsHost } from './usage-stats/host'
 
 /** Host plugin body: expose the settings and instruction routes. */
 export function apply(ctx: Context): void {
+  // The Session-scoped hidden set is read synchronously by the gate, so load it
+  // (and watch the file) before the gate installs. Without a watcher the mirror
+  // still follows every edit made in the UI.
+  installSessionVisibility(ctx, resolveProfileDir())
+
   // The MCP tool gate is independent of the web server: it exists wherever
   // agents run, so a headless composition still enforces the policy the
   // browser would have written.

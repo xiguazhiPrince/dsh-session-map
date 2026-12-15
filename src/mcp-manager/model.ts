@@ -264,6 +264,73 @@ export interface McpManagerState {
   readonly unmanaged: readonly McpUnmanagedView[]
   /** Whether the permission gate can actually enforce the saved policy. */
   readonly gate: McpGateHealth
+  /**
+   * Whether a Session without its own visibility entry starts with every MCP
+   * server enabled. Off by default: MCP tools are opt-in per Session.
+   */
+  readonly defaultEnabled: boolean
+}
+
+/**
+ * One MCP server as the per-Session chip renders it.
+ *
+ * `tools` counts what the registry knows for the namespace, `visibleTools`
+ * counts what THIS Session can see after the global policy and its own hidden
+ * set, and `policyDenied` is the part the profile-wide tool policy already
+ * hides. The three together let the row explain a zero without pretending the
+ * server is off.
+ */
+export interface McpSessionServerView {
+  /** Tool namespace / serverName. */
+  readonly name: string
+  /** UI transport; absent when only the MCP manager knew the server. */
+  readonly transport?: McpTransport
+  /** Whether the server is enabled at the profile level. */
+  readonly enabled: boolean
+  /** Status dot: online / needs auth / starting / down / off. */
+  readonly state: McpServerState
+  /** Optional status hint, empty when there is nothing to say. */
+  readonly message: string
+  /** Registered tools under this namespace. */
+  readonly tools: number
+  /** Tools this Session can see now. */
+  readonly visibleTools: number
+  /** Whether this Session hides the whole server. */
+  readonly hidden: boolean
+  /** Tools already hidden by the profile-wide tool policy. */
+  readonly policyDenied: number
+}
+
+/** What the composer chip and its popover render for one Session. */
+export interface McpSessionState {
+  /** Session this answer belongs to. */
+  readonly sessionId: string
+  /** Every MCP server the composition knows, name ascending. */
+  readonly servers: readonly McpSessionServerView[]
+  /** Server names this Session hides. */
+  readonly hidden: readonly string[]
+  /** Total configured servers. */
+  readonly total: number
+  /** Servers this Session can actually see (enabled, not hidden, tools > 0). */
+  readonly visible: number
+  /** Tool totals across every server. */
+  readonly tools: { readonly total: number; readonly visible: number }
+  /** Whether a live Agent answered the visible-tool question. */
+  readonly agentLive: boolean
+  /**
+   * `agent` when a live Agent's registry was read (exact, includes preset
+   * restrictions); `computed` when the answer is policy + hidden set.
+   */
+  readonly source: 'agent' | 'computed'
+  /** Whether the Host-side gate can enforce the answer. */
+  readonly gate: McpGateHealth
+  /** The profile-wide default for new Sessions. */
+  readonly defaultEnabled: boolean
+  /**
+   * Whether this Session has no entry of its own and therefore follows
+   * {@link defaultEnabled}. A toggle writes an entry and clears this.
+   */
+  readonly defaultApplied: boolean
 }
 
 /**
@@ -429,6 +496,8 @@ export type McpEnvelope<
     }
 
 export type McpStateEnvelope = McpEnvelope<{ readonly state: McpManagerState }>
+/** The profile-wide default answer. */
+export type McpDefaultEnvelope = McpEnvelope<{ readonly defaultEnabled: boolean }>
 export type McpServerEnvelope = McpEnvelope<{
   readonly server: McpServerView
   readonly warning?: McpWarning
@@ -443,6 +512,8 @@ export type McpAdoptEnvelope = McpEnvelope<{
   readonly state?: McpManagerState
 }>
 export type McpOkEnvelope = McpEnvelope<{ readonly warning?: McpWarning }>
+/** One Session's MCP visibility, as the composer chip reads and writes it. */
+export type McpSessionStateEnvelope = McpEnvelope<{ readonly state: McpSessionState }>
 
 /** Raw patch row shape (before UI mapping). */
 export interface McpPatchRow {
@@ -728,6 +799,15 @@ export function sortServers(servers: readonly McpServerView[]): McpServerView[] 
  * @param body - Host JSON.
  */
 export function stateFromEnvelope(body: McpStateEnvelope): McpManagerState {
+  if (!body.ok) throw new Error(body.error.message)
+  return body.state
+}
+
+/**
+ * Unwrap a Session-visibility envelope.
+ * @param body - Host JSON.
+ */
+export function sessionStateFromEnvelope(body: McpSessionStateEnvelope): McpSessionState {
   if (!body.ok) throw new Error(body.error.message)
   return body.state
 }

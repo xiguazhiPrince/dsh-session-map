@@ -28,6 +28,12 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { errorMessage } from '../git-workspace/git'
+import { resolveProfileDir } from '../mcp-manager/host'
+import {
+  hiddenServersOf,
+  sessionHasOverride,
+  setSessionHidden,
+} from '../mcp-manager/session-visibility'
 import {
   isTrustedRequest,
   readJsonBody,
@@ -43,6 +49,34 @@ import {
   type SessionForkRecord,
   type SessionForkRequest,
 } from './forks'
+
+/**
+ * Carry one source Session's hidden MCP servers onto its fork.
+ *
+ * A fork continues the source Session's context, so a server hidden there must
+ * not quietly reappear in the branch. The child keeps its own entry when it
+ * has one already (the browser may have written it before the ledger report).
+ *
+ * @param childId - Session just created.
+ * @param parentId - Session it was forked from.
+ * @param env - environment resolving the profile directory.
+ */
+async function inheritSessionVisibility(
+  childId: string,
+  parentId: string,
+  env: Readonly<Record<string, string | undefined>>,
+): Promise<void> {
+  try {
+    // A parent that never chose a state follows the profile default; passing no
+    // entry along keeps the child on the same default. An explicit parent —
+    // even one that chose "show everything" — hands that choice to the child.
+    if (!sessionHasOverride(parentId)) return
+    if (sessionHasOverride(childId)) return
+    await setSessionHidden(resolveProfileDir(env), childId, [...hiddenServersOf(parentId)])
+  } catch {
+    // Copying visibility is a nicety; the fork itself was already recorded.
+  }
+}
 
 /** Oldest edges dropped when the ledger is rewritten: half a year of forks. */
 const RETENTION_MS = 180 * 24 * 60 * 60 * 1000
@@ -296,6 +330,7 @@ export function installSessionForkHost(ctx: Context, options: SessionForkHostOpt
           return
         }
         await append({ ...report, recordedAt: Date.now() })
+        await inheritSessionVisibility(report.childId, report.parentId, options.env ?? process.env)
         sendJson(response, 200, { ok: true, version: SESSION_FORK_VERSION, childId: report.childId })
         return
       }

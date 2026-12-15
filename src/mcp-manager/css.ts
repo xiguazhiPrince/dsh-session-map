@@ -66,6 +66,10 @@ export const MCP_MANAGER_CSS = `
 .mcp-masterTools .mcp-chips { gap: 6px; }
 .mcp-masterTools .mcp-chip { height: 26px; padding: 0 9px; font-size: 11.5px; }
 .mcp-masterTools .mcp-updated { margin: 0 0 0 auto; }
+.mcp-defaultRow { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 0 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.mcp-defaultText { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mcp-defaultLabel { font-size: 12px; font-weight: 600; color: var(--dsw-alias-label-primary); }
+.mcp-defaultHint { font-size: 11px; line-height: 1.4; color: var(--dsw-alias-label-secondary); }
 /*
  * The page fills the window from its own top edge (measured in ListPage), so
  * this pane is the one scroll region of the right column: the head, the field

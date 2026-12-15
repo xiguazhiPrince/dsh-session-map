@@ -17,8 +17,10 @@ import {
   oauthPollFromEnvelope,
   oauthStartFromEnvelope,
   stateFromEnvelope,
+  sessionStateFromEnvelope,
   type McpAdoptEnvelope,
   type McpAdoptResult,
+  type McpDefaultEnvelope,
   type McpDiagnoseEnvelope,
   type McpDiagnoseResult,
   type McpExportEnvelope,
@@ -30,6 +32,8 @@ import {
   type McpOAuthStartResult,
   type McpOkEnvelope,
   type McpServerInput,
+  type McpSessionState,
+  type McpSessionStateEnvelope,
   type McpStateEnvelope,
   type McpWarning,
   type ToolPermission,
@@ -82,6 +86,16 @@ export interface McpManagerRuntime {
     permission: ToolPermission,
     signal: AbortSignal,
   ): Promise<McpManagerState>
+  /** Read one Session's MCP visibility for the composer chip. */
+  loadSessionState(sessionId: string, signal: AbortSignal): Promise<McpSessionState>
+  /** Replace one Session's hidden server set; answers the new state. */
+  setSessionHidden(
+    sessionId: string,
+    hidden: readonly string[],
+    signal: AbortSignal,
+  ): Promise<McpSessionState>
+  /** Set the profile-wide default for Sessions without their own entry. */
+  setSessionDefault(enabled: boolean, signal: AbortSignal): Promise<boolean>
 }
 
 /** One Host request description. */
@@ -251,6 +265,32 @@ export function createMcpManagerRuntime(_ctx: Context): McpManagerRuntime {
       )
       return stateFromEnvelope(envelopeOf<McpStateEnvelope>(body))
     },
+    async loadSessionState(sessionId, signal) {
+      const query = new URLSearchParams({ sessionId }).toString()
+      const body = await requestHost(
+        `${MCP_MANAGER_ROUTE}/session-state?${query}`,
+        { method: 'GET' },
+        signal,
+      )
+      return sessionStateFromEnvelope(envelopeOf<McpSessionStateEnvelope>(body))
+    },
+    async setSessionHidden(sessionId, hidden, signal) {
+      const body = await requestHost(
+        `${MCP_MANAGER_ROUTE}/session-visibility`,
+        { method: 'POST', body: { sessionId, hidden } },
+        signal,
+      )
+      return sessionStateFromEnvelope(envelopeOf<McpSessionStateEnvelope>(body))
+    },
+    async setSessionDefault(enabled, signal) {
+      const body = await requestHost(
+        `${MCP_MANAGER_ROUTE}/session-default`,
+        { method: 'POST', body: { enabled } },
+        signal,
+      )
+      const envelope = envelopeOf<McpDefaultEnvelope>(body)
+      if (!envelope.ok) throw new Error(envelope.error.message)
+      return envelope.defaultEnabled
+    },
   }
 }
-

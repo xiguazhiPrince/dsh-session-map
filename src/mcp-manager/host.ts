@@ -63,8 +63,12 @@ import {
   type McpFailureCode,
   type McpManagerState,
   type McpPatchRow,
+  type McpServerState,
   type McpServerView,
+  type McpSessionServerView,
+  type McpSessionState,
   type McpToolSummary,
+  type McpTransport,
   type McpUnmanagedView,
   type ToolPermission,
 } from './model'
@@ -84,9 +88,19 @@ import {
   type OAuthMetadata,
 } from './oauth'
 import { mcpGateHealth, reloadGatePolicy } from './gate'
+import {
+  hiddenServersOf,
+  normalizeHiddenServers,
+  removeServerFromAllSessions,
+  sessionDefaultEnabled,
+  sessionHasOverride,
+  setDefaultEnabled,
+  setSessionHidden,
+} from './session-visibility'
 import { answerPendingApproval, clearPendingApprovals, listPendingApprovals, noteApprovalClientSeen } from './approval-broker'
 import {
   isPermission,
+  permissionOf,
   readPolicy,
   removeServerPolicy,
   summarize,
@@ -204,6 +218,9 @@ const ENDPOINT_METHODS: Readonly<Record<string, string>> = {
   '/tools': 'POST',
   '/approvals': 'GET',
   '/approvals/answer': 'POST',
+  '/session-state': 'GET',
+  '/session-visibility': 'POST',
+  '/session-default': 'POST',
 }
 
 /** Effect label the route registration is owned by. */
@@ -1295,6 +1312,257 @@ export async function buildManagerState(
     servers: sortServers(servers),
     unmanaged: [...unmanaged].sort((a, b) => a.name.localeCompare(b.name, 'en')),
     gate: mcpGateHealth(),
+    defaultEnabled: sessionDefaultEnabled(),
+  }
+}
+
+/** Structural face of the product's MCP manager service (optional). */
+interface McpManagerServiceLike {
+  list(): readonly McpManagedServerViewLike[]
+}
+
+/** One managed server view, as far as this route reads it. */
+interface McpManagedServerViewLike {
+  readonly name?: unknown
+  readonly configured?: unknown
+  readonly status?: {
+    readonly state?: unknown
+    readonly toolCount?: unknown
+    readonly lastError?: unknown
+  }
+}
+
+/** Structural face of the agent registry (optional). */
+interface AgentsLookupLike {
+  get?(id: string): unknown
+}
+
+/** Structural face of the scoped tool registry. */
+interface ScopedToolsLike {
+  getAll?(scope?: unknown): readonly ToolDefinitionFace[]
+}
+
+/**
+ * Map one manager status onto the chip's vocabulary.
+ * @param status - `McpManagedServerView.status`, structurally typed.
+ */
+function stateFromManagerStatus(
+  status: McpManagedServerViewLike['status'],
+): { state: McpServerState; message: string } {
+  const state = typeof status?.state === 'string' ? status.state : ''
+  const lastError = typeof status?.lastError === 'string' ? status.lastError : ''
+  switch (state) {
+    case 'disabled':
+      return { state: 'off', message: '' }
+    case 'connected':
+      return { state: 'online', message: '' }
+    case 'connecting':
+      return { state: 'idle', message: '正在连接' }
+    case 'reconnecting':
+      return { state: 'idle', message: '正在重连' }
+    case 'waiting-authorization':
+      return { state: 'auth', message: '需要登录' }
+    case 'waiting-credentials':
+      return { state: 'auth', message: '缺少凭据' }
+    case 'failed':
+      return { state: 'down', message: lastError === '' ? '连接失败' : lastError }
+    case 'closed':
+      return { state: 'down', message: '' }
+    default:
+      return { state: 'idle', message: '' }
+  }
+}
+
+/**
+ * Read the tool names one live Agent's next model step would declare.
+ *
+ * This is the exact answer — it already contains the profile-wide policy, the
+ * Agent preset's restrictions and this Session's hidden set. A cold Session
+ * (or a composition with no scoped registry) gets undefined and the caller
+ * computes the same three parts itself.
+ *
+ * @param ctx - plugin context.
+ * @param agent - the live Agent whose scope is read.
+ */
+function visibleToolNamesOf(ctx: Context, agent: unknown): Set<string> | undefined {
+  const tools = lookup<ScopedToolsLike>(ctx, 'tools')
+  if (tools === undefined || typeof tools.getAll !== 'function') return undefined
+  try {
+    const list = tools.getAll(agent)
+    const names = new Set<string>()
+    for (const definition of list) {
+      if (typeof definition?.name === 'string') names.add(definition.name)
+    }
+    // A PTC preset's root answers `getAll()` with its program entry only,
+    // whatever the scope (`dsh-tool-registry-ptc`): the MCP tools are bindings
+    // inside run_code, not direct entries. Reading that as "this Session sees
+    // no MCP tool" would paint every server as hidden, so fall back to the
+    // computed answer, which reads the unscoped native registry.
+    if (names.has('run_code') && ![...names].some(name => name.startsWith('mcp__'))) {
+      return undefined
+    }
+    return names
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * Build one Session's MCP visibility answer.
+ *
+ * The inventory is the union of three sources, because each knows something
+ * the others do not: the profile patch knows transport and the enabled flag,
+ * the Loader knows rows contributed elsewhere (a bundle, a preset), and the
+ * product's MCP manager knows live connection status. Tool counts always come
+ * from the registry, which is the only place that sees what actually exists.
+ *
+ * @param ctx - plugin context.
+ * @param sessionId - Session the answer belongs to.
+ * @param env - environment for profile resolution.
+ */
+export async function buildSessionState(
+  ctx: Context,
+  sessionId: string,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<McpSessionState> {
+  const profileDir = resolveProfileDir(env)
+  const [policy, raw] = await Promise.all([readPolicy(profileDir), readPatchText(env)])
+
+  interface InventoryEntry {
+    readonly name: string
+    readonly transport: McpTransport | undefined
+    readonly enabled: boolean
+    readonly state: McpServerState
+    readonly message: string
+  }
+  const inventory = new Map<string, InventoryEntry>()
+
+  const addRow = (row: McpPatchRow): void => {
+    const view = viewFromPatchRow(row)
+    if (!MCP_SERVER_NAME_RE.test(view.name)) return
+    inventory.set(view.name, {
+      name: view.name,
+      transport: view.transport,
+      enabled: view.enabled,
+      state: view.enabled ? 'idle' : 'off',
+      message: '',
+    })
+  }
+  for (const row of rowsFromText(raw)) addRow(row)
+  for (const candidate of scanUnmanagedRows(raw)) {
+    if (candidate.row !== null) addRow(candidate.row)
+  }
+
+  const loader = lookup<LoaderService>(ctx, 'loader')
+  for (const entry of listEntries(loader)) {
+    const config = entry?.options?.config
+    const name = String(config?.serverName ?? '')
+    if (!MCP_SERVER_NAME_RE.test(name)) continue
+    const previous = inventory.get(name)
+    const enabled = entry.disabled !== true
+    const transport: McpTransport = typeof config?.url === 'string' && config.url !== '' ? 'http' : 'stdio'
+    inventory.set(name, {
+      name,
+      transport: previous?.transport ?? transport,
+      enabled,
+      state: enabled ? (previous?.state === undefined || previous.state === 'off' ? 'idle' : previous.state) : 'off',
+      message: previous?.message ?? '',
+    })
+  }
+
+  const manager = lookup<McpManagerServiceLike>(ctx, 'mcpManager')
+  if (manager !== undefined && typeof manager.list === 'function') {
+    try {
+      for (const view of manager.list()) {
+        const name = typeof view?.name === 'string' ? view.name : ''
+        if (!MCP_SERVER_NAME_RE.test(name)) continue
+        // A retained record for a server that was removed is not a server:
+        // listing it would offer a switch for something that cannot connect.
+        if (view.configured === false) continue
+        const previous = inventory.get(name)
+        const mapped = stateFromManagerStatus(view.status)
+        inventory.set(name, {
+          name,
+          transport: previous?.transport,
+          enabled: mapped.state !== 'off',
+          state: mapped.state,
+          message: mapped.message,
+        })
+      }
+    } catch {
+      // A manager that cannot list keeps the patch/Loader inventory.
+    }
+  }
+
+  // A Session that never chose its own state follows the profile default. The
+  // default-off answer hides every server the composition knows about, which
+  // is what keeps MCP tool schemas out of a fresh Session's first request.
+  const defaultApplied = !sessionHasOverride(sessionId)
+  const hidden: ReadonlySet<string> = defaultApplied && !sessionDefaultEnabled()
+    ? new Set(inventory.keys())
+    : hiddenServersOf(sessionId)
+
+  const tools = lookup<ToolsService>(ctx, 'tools')
+  const definitions = tools === undefined ? [] : toolDefinitions(tools)
+  const agents = lookup<AgentsLookupLike>(ctx, 'agents')
+  const agent = typeof agents?.get === 'function' ? agents.get(sessionId) : undefined
+  const visible = agent === undefined ? undefined : visibleToolNamesOf(ctx, agent)
+
+  // A tool belongs to the longest server name that prefixes it: `a` and `a__b`
+  // are both valid server names, and `mcp__a__b__x` starts with `mcp__a__` too.
+  const owners = [...inventory.keys()].sort((a, b) => b.length - a.length)
+  const toolsByServer = new Map<string, string[]>(owners.map(name => [name, []]))
+  for (const definition of definitions) {
+    const full = typeof definition?.name === 'string' ? definition.name : ''
+    if (!full.startsWith('mcp__')) continue
+    const owner = owners.find(name => full.startsWith(`mcp__${name}__`))
+    if (owner === undefined) continue
+    toolsByServer.get(owner)?.push(full.slice(`mcp__${owner}__`.length))
+  }
+
+  const servers: McpSessionServerView[] = []
+  for (const entry of inventory.values()) {
+    const prefix = `mcp__${entry.name}__`
+    const names = toolsByServer.get(entry.name) ?? []
+    const policyDenied = names.filter(tool => permissionOf(policy, entry.name, tool) === 'deny').length
+    const hiddenHere = hidden.has(entry.name)
+    const visibleTools = hiddenHere
+      ? 0
+      : visible !== undefined
+        ? names.filter(tool => visible.has(`${prefix}${tool}`)).length
+        : names.length - policyDenied
+    servers.push({
+      name: entry.name,
+      ...entry.transport === undefined ? {} : { transport: entry.transport },
+      enabled: entry.enabled,
+      state: entry.state,
+      message: entry.message,
+      tools: names.length,
+      visibleTools,
+      hidden: hiddenHere,
+      policyDenied,
+    })
+  }
+  servers.sort((a, b) => a.name.localeCompare(b.name, 'en'))
+
+  const totalTools = servers.reduce((sum, server) => sum + server.tools, 0)
+  const visibleTools = servers.reduce((sum, server) => sum + server.visibleTools, 0)
+  const knownServers = new Set(servers.map(server => server.name))
+  return {
+    sessionId,
+    servers,
+    // A name left behind by a removed server is not a hidden row; the file keeps
+    // it so a same-named server is not silently re-enabled, but the UI counts
+    // only servers that exist.
+    hidden: [...hidden].filter(name => knownServers.has(name)).sort((a, b) => a.localeCompare(b, 'en')),
+    total: servers.length,
+    visible: servers.filter(server => server.enabled && !server.hidden && server.visibleTools > 0).length,
+    tools: { total: totalTools, visible: visibleTools },
+    agentLive: visible !== undefined,
+    source: visible === undefined ? 'computed' : 'agent',
+    gate: mcpGateHealth(),
+    defaultEnabled: sessionDefaultEnabled(),
+    defaultApplied,
   }
 }
 
@@ -1653,6 +1921,13 @@ async function forgetServerState(
     // A stale policy entry is not worth failing the removal over.
   }
   try {
+    // The third store keyed by serverName: a per-Session hidden entry would
+    // otherwise outlive the server and land on a same-named replacement.
+    await removeServerFromAllSessions(resolveProfileDir(env), name)
+  } catch {
+    // Same rule: a stale hidden entry is only a name that no longer resolves.
+  }
+  try {
     const oauthPath = resolveOAuthFile(env)
     const store = await loadStore(oauthPath)
     let changed = false
@@ -1679,6 +1954,92 @@ async function handleState(
 ): Promise<void> {
   const fresh = url.searchParams.get('fresh') === '1'
   sendJson(response, 200, { ok: true, state: await buildManagerState(ctx, process.env, { fresh }) })
+}
+
+/**
+ * Validate one Session id from a query or a request body.
+ *
+ * Session ids are opaque to this plugin, so the rule only rejects what cannot
+ * be an id: blank, overlong, or containing characters that would break the
+ * JSON envelope when echoed back.
+ *
+ * @param value - untrusted value.
+ */
+function sessionIdFrom(value: unknown): string | undefined {
+  if (typeof value !== 'string') return undefined
+  const id = value.trim()
+  if (id.length === 0 || id.length > 200) return undefined
+  return /[\s"'<>]/.test(id) ? undefined : id
+}
+
+/**
+ * Answer one Session's MCP visibility.
+ * @param ctx - plugin context.
+ * @param url - request URL carrying `sessionId`.
+ * @param response - route response.
+ */
+async function handleSessionState(
+  ctx: Context,
+  url: URL,
+  response: RouteResponse,
+): Promise<void> {
+  const sessionId = sessionIdFrom(url.searchParams.get('sessionId'))
+  if (sessionId === undefined) throw new McpInputError('sessionId 无效或缺失')
+  sendJson(response, 200, { ok: true, state: await buildSessionState(ctx, sessionId) })
+}
+
+/**
+ * Replace one Session's hidden server set and answer the new state.
+ *
+ * The write publishes the in-memory mirror, which makes the gate re-apply
+ * restrictions synchronously; the state built afterwards therefore already
+ * reflects the narrowed tool set.
+ *
+ * @param ctx - plugin context.
+ * @param request - request carrying `{ sessionId, hidden }`.
+ * @param response - route response.
+ */
+async function handleSessionVisibility(
+  ctx: Context,
+  request: RouteRequest,
+  response: RouteResponse,
+): Promise<void> {
+  const body = await readJsonBody(request, MCP_MAX_BODY_BYTES)
+  if (!body.ok) {
+    sendFailure(response, body.status, 'bad-request', body.message)
+    return
+  }
+  const value = isObject(body.value) ? body.value : {}
+  const sessionId = sessionIdFrom(value.sessionId)
+  if (sessionId === undefined) throw new McpInputError('sessionId 无效或缺失')
+  if (!Array.isArray(value.hidden)) throw new McpInputError('hidden 必须是服务器名数组')
+  const hidden = normalizeHiddenServers(value.hidden)
+  await setSessionHidden(resolveProfileDir(), sessionId, hidden)
+  sendJson(response, 200, { ok: true, state: await buildSessionState(ctx, sessionId) })
+}
+
+/**
+ * Set whether Sessions without their own entry start with MCP tools visible.
+ *
+ * Only the MCP tab calls this; the answer is the saved value so the page can
+ * update its switch without re-reading the whole manager state.
+ *
+ * @param request - request carrying `{ enabled }`.
+ * @param response - route response.
+ */
+async function handleSessionDefault(
+  request: RouteRequest,
+  response: RouteResponse,
+): Promise<void> {
+  const body = await readJsonBody(request, MCP_MAX_BODY_BYTES)
+  if (!body.ok) {
+    sendFailure(response, body.status, 'bad-request', body.message)
+    return
+  }
+  const value = isObject(body.value) ? body.value : {}
+  if (typeof value.enabled !== 'boolean') throw new McpInputError('enabled 必须是布尔值')
+  await setDefaultEnabled(resolveProfileDir(), value.enabled)
+  sendJson(response, 200, { ok: true, defaultEnabled: value.enabled })
 }
 
 /**
@@ -2373,6 +2734,15 @@ async function dispatch(
       return
     case '/approvals/answer':
       await handleApprovalAnswer(request, response)
+      return
+    case '/session-state':
+      await handleSessionState(ctx, url, response)
+      return
+    case '/session-visibility':
+      await handleSessionVisibility(ctx, request, response)
+      return
+    case '/session-default':
+      await handleSessionDefault(request, response)
       return
     default:
       throw new McpHostError('bad-request', `未知的接口：${method} ${url.pathname}`)

@@ -227,6 +227,7 @@ const MCP_STATE: McpManagerState = {
   servers: [SERVER],
   unmanaged: [],
   gate: { active: true },
+  defaultEnabled: true,
 }
 
 /** MCP 列表页。 */
@@ -246,6 +247,8 @@ function renderMcp(width: number): string {
     oauthBusy: false,
     refreshBusy: false,
     authUrl: null,
+    defaultBusy: false,
+    onSetDefault: noop,
     adoptNotice: null,
     onSearch: noop,
     onFilter: noop,

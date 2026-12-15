@@ -34,6 +34,8 @@ import { createFlag } from './flags'
 import { createAgentInstructionsRuntime, createAgentInstructionsTab } from '../agent-instructions/client'
 import { createMcpManagerRuntime, createMcpManagerTab } from '../mcp-manager/client'
 import { installMcpApprovalClient } from '../mcp-manager/approval-overlay'
+import { createMcpSessionChip } from '../mcp-manager/session-chip'
+import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installBtw } from '../btw'
 import { createGitWorkspaceRuntime, createGitWorkspaceSettings } from '../git-workspace/client'
 import { installGitRightbarPage, installGitWindowPanel } from '../git-workspace/window'
@@ -155,6 +157,15 @@ export function apply(ctx: Context): void {
   // Custom approval card for MCP tool calls: a composer takeover that publishes
   // the Host's pending queue as a Session pending interaction.
   installMcpApprovalClient(ctx)
+
+  // Per-Session MCP visibility owns its own stylesheet: the chip is portalled
+  // away from the composer, so its rules must not be tied to the map's sheet.
+  ctx.effect(() => {
+    const element = document.createElement('style')
+    element.textContent = MCP_SESSION_CSS
+    document.head.appendChild(element)
+    return () => { element.remove() }
+  }, 'mcp-session: stylesheet')
 
   // Toolbar preferences live on the plugin run, not on one mounted View:
   // switching Session unmounts and remounts this View.
@@ -299,11 +310,22 @@ export function apply(ctx: Context): void {
   // dsh-mcp-client rows in cordis.patch.yml through the Host's same-origin
   // route family. A composition without that route keeps every other seat and
   // this tab simply reports the route failure.
-  const McpManagerTab = createMcpManagerTab(createMcpManagerRuntime(ctx))
+  const mcpRuntime = createMcpManagerRuntime(ctx)
+  const McpManagerTab = createMcpManagerTab(mcpRuntime)
   ctx.effect(() => slots.inject('conversation.view', () => slots.register(
     { name: 'conversation.view', id: 'session-mcp', order: 60, label: 'MCP' },
     McpManagerTab,
   )), 'session-mcp: conversation view entry')
+
+  // The composer chip answers the narrower question the management tab cannot:
+  // which MCP servers THIS Session can see, and which ones it should not. It
+  // talks to the same same-origin route family, so a composition without that
+  // route simply reports the failure in its panel.
+  const McpSessionChip = createMcpSessionChip(mcpRuntime, { manager: McpManagerTab })
+  ctx.effect(() => slots.inject('conversation.input.left', () => slots.register(
+    { name: 'conversation.input.left', id: 'session-map-mcp-session', order: 30 },
+    McpSessionChip,
+  )), 'mcp-session: composer chip')
 
   // Every shipped fork entry point goes through the public client
   // `sessions.fork`, and the Host records no source id of its own. Observe that

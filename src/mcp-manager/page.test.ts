@@ -38,6 +38,7 @@ const STATE: McpManagerState = {
   servers: [SERVER],
   unmanaged: [],
   gate: { active: true },
+  defaultEnabled: true,
 }
 
 const noop = (): void => {}
@@ -58,6 +59,8 @@ function page(extra: { readonly width: number; readonly selectedName: string | n
     oauthBusy: false,
     refreshBusy: false,
     authUrl: null,
+    defaultBusy: false,
+    onSetDefault: noop,
     adoptNotice: null,
     onSearch: noop,
     onFilter: noop,
@@ -92,6 +95,13 @@ describe('McpManager ListPage', () => {
     expect(markup).toContain('mcp-master')
     expect(markup).toContain('mcp-detailPane')
     expect(markup).not.toContain('返回列表')
+  })
+
+  it('offers the new-Session default switch above the server rows', () => {
+    const markup = bodyOnly(page({ width: 1200, selectedName: 'demo' }))
+    expect(markup).toContain('mcp-defaultRow')
+    expect(markup).toContain('新会话默认启用 MCP')
+    expect(markup).toContain('aria-pressed="true"')
   })
 
   it('shows only the list before a server is picked on a narrow page', () => {

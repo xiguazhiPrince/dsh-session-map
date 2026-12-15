@@ -29,6 +29,11 @@ import { argumentKeys, createApprovalAudit, type ApprovalAuditSink, type McpAppr
 import { notifyMcpToolAllowed } from './approval-notice'
 import type { McpGateHealth, ToolPermission } from './model'
 import { approvalAuditDir, resolveDshHome } from '../dsh-home'
+import {
+  defaultHidesSession,
+  hiddenServersOf,
+  onSessionVisibilityChanged,
+} from './session-visibility'
 
 /** Structural face of the tool registry this gate needs. */
 interface ToolsLike {
@@ -65,9 +70,21 @@ interface AgentsLike {
   list(): readonly AgentLike[]
 }
 
+/** Structural face of the product's MCP manager (optional). */
+interface McpManagerLike {
+  list(): readonly { readonly name?: unknown }[]
+}
+
 /** One live agent. */
 interface AgentLike {
   readonly ctx: Context
+  /** Session id the agent belongs to; used to read this Session's hidden set. */
+  readonly id?: unknown
+}
+
+/** The part of an agent the Session-visibility seams need. */
+interface AgentIdentity {
+  readonly id?: unknown
 }
 
 /** Structural face of a scoped context's service lookup. */
@@ -82,6 +99,44 @@ function lookup<T>(ctx: Context, name: string): T | undefined {
 
 /** A disposer that does nothing; used while an entry is being replaced. */
 function noop(): void {}
+
+/**
+ * The Session id an Agent carries, when it has one.
+ * @param agent - live agent or the call's owning agent.
+ */
+function sessionIdOf(agent: AgentIdentity | undefined): string | undefined {
+  const id = agent?.id
+  if (typeof id === 'string' && id !== '') return id
+  if (typeof id === 'number') return String(id)
+  return undefined
+}
+
+/**
+ * The hidden server that owns one model-facing tool name, if any.
+ *
+ * `a` and `a__b` are both valid server names, so `mcp__a__b__x` prefixes both
+ * `mcp__a__` and `mcp__a__b__`. The longest name that prefixes the tool is its
+ * owner; the server is hidden only when that owner is in this Session's hidden
+ * set. When the composition has no MCP manager, the hidden names are the only
+ * candidates there are.
+ *
+ * @param name - `mcp__<server>__<tool>`.
+ * @param hidden - server names this Session hides.
+ * @param known - every MCP server name the composition knows, longest first.
+ */
+function hiddenServerOf(
+  name: string,
+  hidden: ReadonlySet<string>,
+  known: readonly string[] = [],
+): string | undefined {
+  const candidates = known.length > 0 ? known : [...hidden]
+  let match: string | undefined
+  for (const server of candidates) {
+    if (!name.startsWith(`mcp__${server}__`)) continue
+    if (match === undefined || server.length > match.length) match = server
+  }
+  return match !== undefined && hidden.has(match) ? match : undefined
+}
 
 /**
  * Read the tool registry from one agent's own scope.
@@ -146,6 +201,7 @@ let POLICY: PolicyFile = { version: 1, servers: {} }
 
 /** Last known health of the visibility seam, exposed to the manager state. */
 let HEALTH: McpGateHealth = { active: false, reason: '权限门尚未安装' }
+
 
 /** Read the current gate health for the MCP page. */
 export function mcpGateHealth(): McpGateHealth {
@@ -303,19 +359,59 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
         active: true,
         reason: '工具注册表没有 getAll() / definitions()，禁止的工具可能仍然可见',
       })
+    } else {
+      // The seams are installed as soon as this callback runs; `active` must not
+      // wait for the first Agent, or a fresh Host reports "not installed".
+      setHealth({ active: true })
     }
 
     /** One agent's applied restriction, so a re-apply replaces instead of stacking. */
     const applied = new Map<AgentLike, { key: string; dispose: () => void }>()
 
+    /** Agents that were disposed; a late `tools/change` must not re-restrict them. */
+    const disposedAgents = new WeakSet<AgentLike>()
+
     /**
-     * Hidden tool names for the current policy, from the unrestricted global view.
+     * Every MCP server name the composition knows, longest first.
+     *
+     * The names disambiguate `a` from `a__b`: a tool name alone cannot say
+     * which one it belongs to. Refreshed whenever tools change, which is also
+     * when servers appear or disappear.
+     */
+    let knownServers: readonly string[] = []
+    const refreshKnownServers = (): void => {
+      const manager = lookup<McpManagerLike>(scope, 'mcpManager')
+      if (manager === undefined || typeof manager.list !== 'function') {
+        knownServers = []
+        return
+      }
+      try {
+        const names: string[] = []
+        for (const view of manager.list()) {
+          const name = typeof view?.name === 'string' ? view.name : ''
+          if (name !== '') names.push(name)
+        }
+        knownServers = names.sort((a, b) => b.length - a.length)
+      } catch {
+        knownServers = []
+      }
+    }
+
+    /**
+     * Hidden tool names for one Agent, from the unrestricted global view.
+     *
+     * Two sources compose here: the profile-wide per-tool policy, and the
+     * Session's own hidden server set. A server's tools arrive and leave as it
+     * connects, so the answer is recomputed from the registry instead of being
+     * stored.
      *
      * Returns undefined when the registry cannot be read. `sync` keeps the
      * previous restriction in that case instead of lifting it: a failed read
      * must never reveal a tool an earlier pass had hidden.
+     *
+     * @param agent - agent whose Session-scoped part is being answered.
      */
-    const hiddenNames = (): string[] | undefined => {
+    const hiddenNames = (agent: AgentLike): string[] | undefined => {
       const definitions = toolDefinitions(tools)
       if (definitions === undefined) {
         setHealth({
@@ -324,10 +420,26 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
         })
         return undefined
       }
+      const sessionId = sessionIdOf(agent)
+      const sessionHidden = hiddenServersOf(sessionId)
+      const hideEveryMcp = defaultHidesSession(sessionId)
       const hidden: string[] = []
       for (const definition of definitions) {
         const decision = decisionFor(definition.name)
-        if (decision !== undefined && decision.permission === 'deny') hidden.push(definition.name)
+        if (decision !== undefined && decision.permission === 'deny') {
+          hidden.push(definition.name)
+          continue
+        }
+        // The profile default keeps every MCP tool out of a Session that never
+        // chose its own visibility. The namespace prefix is the only marker the
+        // registry offers; a non-MCP tool is never touched.
+        if (hideEveryMcp && definition.name.startsWith('mcp__')) {
+          hidden.push(definition.name)
+          continue
+        }
+        if (sessionHidden.size > 0 && hiddenServerOf(definition.name, sessionHidden, knownServers) !== undefined) {
+          hidden.push(definition.name)
+        }
       }
       setHealth({ active: true })
       return hidden.sort()
@@ -347,11 +459,11 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
 
     /** Apply the visible-set restriction to one agent. */
     const sync = (agent: AgentLike): void => {
-      if (applying || toreDown) return
+      if (applying || toreDown || disposedAgents.has(agent)) return
       const previous = applied.get(agent)
       let deny: string[] | undefined
       try {
-        deny = hiddenNames()
+        deny = hiddenNames(agent)
       } catch {
         return
       }
@@ -392,6 +504,7 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
     /** Re-apply to every agent this gate has already seen. */
     const syncAll = (): void => {
       if (applying || toreDown) return
+      refreshKnownServers()
       for (const agent of agents.list()) sync(agent)
       for (const agent of applied.keys()) sync(agent)
     }
@@ -399,6 +512,19 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
     // 1. Visibility: the model never receives a schema for a hidden tool.
     onEvent(scope, 'agent/created', (payload: { agent: AgentLike }) => {
       sync(payload.agent)
+    })
+    // A disposed Agent keeps no scope to restrict; dropping its entry keeps
+    // long-running Hosts from accumulating dead Agents in this map.
+    onEvent(scope, 'agent/disposed', (payload: { agent: AgentLike }) => {
+      disposedAgents.add(payload.agent)
+      const entry = applied.get(payload.agent)
+      if (entry === undefined) return
+      applied.delete(payload.agent)
+      try {
+        entry.dispose()
+      } catch {
+        // The Agent's scope may already be torn down.
+      }
     })
     // Tool registrations come and go (server connect, reconnect, tool-list
     // change), and asynchronously after the first agent exists.
@@ -418,6 +544,24 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
         exec: ToolCallLike,
         next: () => Promise<unknown>,
       ): Promise<unknown> => {
+        // A Session-hidden server is refused before the approval card: asking
+        // the user to allow a tool they just hid, and recording that allow
+        // against a call the guard then refuses, is worse than the refusal.
+        const agentSessionId = sessionIdOf(exec.agent)
+        if (defaultHidesSession(agentSessionId) && exec.name.startsWith('mcp__')) {
+          return {
+            kind: 'deny',
+            reason: 'MCP 工具在本会话默认不启用；在会话的 MCP 面板里打开需要的那台',
+          }
+        }
+        const hiddenServer = hiddenServerOf(
+          exec.name,
+          hiddenServersOf(agentSessionId),
+          knownServers,
+        )
+        if (hiddenServer !== undefined) {
+          return { kind: 'deny', reason: `MCP 服务器 ${hiddenServer} 在本会话被隐藏了` }
+        }
         const decision = decisionFor(exec.name)
         if (decision === undefined || decision.permission !== 'ask') return next()
         if (exec.signal?.aborted === true) return { kind: 'cancel' }
@@ -547,12 +691,27 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
     )
 
     // 3. Floor: a denied tool cannot run even if it is somehow still visible.
+    //    The Session's hidden set is part of the same floor: a step that
+    //    declared these tools before the toggle must not reach the server.
     tools.guard((exec) => {
       const decision = decisionFor(exec.name)
-      if (decision === undefined) return undefined
-      if (decision.permission !== 'deny') return undefined
-      return { reason: `工具 ${decision.tool} 未在 ${decision.server} 上开启` }
+      if (decision !== undefined && decision.permission === 'deny') {
+        return { reason: `工具 ${decision.tool} 未在 ${decision.server} 上开启` }
+      }
+      const agentSessionId = sessionIdOf(exec.agent)
+      if (defaultHidesSession(agentSessionId) && exec.name.startsWith('mcp__')) {
+        return { reason: '本会话默认不启用 MCP 工具；在 MCP 面板里打开需要的那台' }
+      }
+      const hiddenServer = hiddenServerOf(exec.name, hiddenServersOf(agentSessionId), knownServers)
+      if (hiddenServer !== undefined) {
+        return { reason: `MCP 服务器 ${hiddenServer} 在本会话被隐藏了` }
+      }
+      return undefined
     })
+
+    // 4. Session visibility: a toggle from the composer re-applies at once, so
+    //    the next model step declares the narrowed set.
+    const unsubscribeVisibility = onSessionVisibilityChanged(syncAll)
 
     GATES.add(syncAll)
     scope.effect(() => () => {
@@ -560,10 +719,12 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
       // and the listener is still attached while this loop runs.
       toreDown = true
       GATES.delete(syncAll)
+      unsubscribeVisibility()
       for (const entry of applied.values()) entry.dispose()
       applied.clear()
     })
 
+    refreshKnownServers()
     for (const agent of agents.list()) sync(agent)
   })
 }

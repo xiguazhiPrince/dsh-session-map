@@ -17,6 +17,7 @@ import {
   FakeWebServer,
   invokeRoute,
 } from '../git-workspace/testing/fake-host'
+import { setDefaultEnabled } from './session-visibility'
 import {
   classifyUnmanaged,
   buildManagerState,
@@ -41,6 +42,7 @@ import {
   MCP_SECRET_MASK,
   type McpManagerState,
   type McpPatchRow,
+  type McpSessionState,
 } from './model'
 import { policyPath, readPolicy, writePolicy } from './policy'
 import { clearPendingApprovals, requestToolApproval } from './approval-broker'
@@ -69,6 +71,9 @@ async function stubProfile(): Promise<{ readonly dir: string; readonly patchFile
   const profileDir = join(dir, 'profile')
   await mkdir(profileDir, { recursive: true })
   await writeFile(join(profileDir, 'cordis.patch.yml'), '[]\n', 'utf8')
+  // These suites predate the opt-in default; keep MCP visible unless a test
+  // says otherwise, and exercise the new default in its own cases.
+  await setDefaultEnabled(profileDir, true)
   vi.stubEnv('DSH_PROFILE_DIR', profileDir)
   vi.stubEnv('DSH_HOME', join(dir, 'home'))
   return { dir, patchFile: join(profileDir, 'cordis.patch.yml') }
@@ -1039,5 +1044,247 @@ describe('unmanaged scan and adoption', () => {
     expect(stateBody.state.unmanaged.map((row) => row.name)).toEqual(['xterminal', 'yunxiao'])
     expect(stateBody.state.unmanaged[0]?.endpoint).toBe('http://127.0.0.1:12335/mcp')
     expect(stateBody.state.unmanaged[0]?.conflict).toBeUndefined()
+  })
+})
+
+describe('session visibility routes', () => {
+  /** Three servers as the product's MCP manager would report them. */
+  const manager = {
+    list: () => [
+      { name: 'dbx', configured: true, status: { state: 'connected', toolCount: 2 } },
+      { name: 'grafana', configured: true, status: { state: 'connected', toolCount: 1 } },
+      { name: 'linear', configured: true, status: { state: 'disabled' } },
+    ],
+  }
+
+  /** The unscoped registry: every MCP tool the composition registered. */
+  const tools = {
+    getAll: () => [
+      { name: 'mcp__dbx__sql' },
+      { name: 'mcp__dbx__tables' },
+      { name: 'mcp__grafana__query' },
+      { name: 'read' },
+    ],
+  }
+
+  it('answers one Session with the inventory and the computed visibility', async () => {
+    await stubProfile()
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state?sessionId=session-a`,
+    })
+    expect(result.status).toBe(200)
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.ok).toBe(true)
+    expect(body.state.total).toBe(3)
+    expect(body.state.visible).toBe(2)
+    expect(body.state.tools).toEqual({ total: 3, visible: 3 })
+    expect(body.state.source).toBe('computed')
+    expect(body.state.servers.find(row => row.name === 'linear')).toMatchObject({
+      enabled: false,
+      state: 'off',
+      visibleTools: 0,
+    })
+  })
+
+  it('reads a live Agent registry as the exact visible set', async () => {
+    await stubProfile()
+    const agent = { id: 'session-live' }
+    const scoped = {
+      getAll: (scope?: unknown) => (scope === agent
+        ? [{ name: 'mcp__dbx__sql' }]
+        : [
+          { name: 'mcp__dbx__sql' },
+          { name: 'mcp__dbx__tables' },
+          { name: 'mcp__grafana__query' },
+        ]),
+    }
+    const server = installRoutes({
+      mcpManager: manager,
+      tools: scoped,
+      agents: { get: (id: string) => (id === 'session-live' ? agent : undefined) },
+    })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state?sessionId=session-live`,
+    })
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.source).toBe('agent')
+    expect(body.state.tools.visible).toBe(1)
+    expect(body.state.servers.find(row => row.name === 'grafana')?.visibleTools).toBe(0)
+  })
+
+  it('writes one Session hidden set and answers the narrowed state', async () => {
+    const { dir } = await stubProfile()
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-visibility`,
+      body: { sessionId: 'session-b', hidden: ['grafana', 'grafana', 'bad name'] },
+    })
+    expect(result.status).toBe(200)
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.hidden).toEqual(['grafana'])
+    expect(body.state.visible).toBe(1)
+    expect(body.state.tools.visible).toBe(2)
+    expect(body.state.servers.find(row => row.name === 'grafana')).toMatchObject({
+      hidden: true,
+      visibleTools: 0,
+    })
+
+    const file = JSON.parse(
+      await readFile(join(dir, 'profile', 'mcp-session-visibility.json'), 'utf8'),
+    ) as { sessions: Record<string, readonly string[]> }
+    expect(file.sessions).toEqual({ 'session-b': ['grafana'] })
+  })
+
+  it('rejects a request without a Session id', async () => {
+    await stubProfile()
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state`,
+    })
+    expect(result.status).toBe(400)
+  })
+
+  it('hides every server by default in a Session that never chose a state', async () => {
+    const { dir } = await stubProfile()
+    await setDefaultEnabled(join(dir, 'profile'), false)
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state?sessionId=session-new`,
+    })
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.defaultEnabled).toBe(false)
+    expect(body.state.defaultApplied).toBe(true)
+    expect(body.state.hidden).toEqual(['dbx', 'grafana', 'linear'])
+    expect(body.state.visible).toBe(0)
+    expect(body.state.tools).toEqual({ total: 3, visible: 0 })
+  })
+
+  it('stops following the default once the Session shows everything', async () => {
+    const { dir } = await stubProfile()
+    await setDefaultEnabled(join(dir, 'profile'), false)
+    const server = installRoutes({ mcpManager: manager, tools })
+    const written = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-visibility`,
+      body: { sessionId: 'session-show', hidden: [] },
+    })
+    const body = written.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.defaultApplied).toBe(false)
+    expect(body.state.hidden).toEqual([])
+    expect(body.state.visible).toBe(2)
+  })
+
+  it('persists the profile default and answers the saved value', async () => {
+    const { dir } = await stubProfile()
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-default`,
+      body: { enabled: false },
+    })
+    expect(result.status).toBe(200)
+    expect(result.json).toEqual({ ok: true, defaultEnabled: false })
+    const file = JSON.parse(
+      await readFile(join(dir, 'profile', 'mcp-session-visibility.json'), 'utf8'),
+    ) as { defaultEnabled?: boolean }
+    expect(file.defaultEnabled).toBe(false)
+  })
+
+  it('rejects a non-boolean default', async () => {
+    await stubProfile()
+    const server = installRoutes({ mcpManager: manager, tools })
+    const result = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-default`,
+      body: { enabled: 'yes' },
+    })
+    expect(result.status).toBe(400)
+  })
+})
+
+describe('session visibility edge cases', () => {
+  it('falls back to computed numbers under a PTC program-entry root', async () => {
+    await stubProfile()
+    const agent = { id: 'session-ptc' }
+    const scoped = {
+      getAll: (scope?: unknown) => (scope === agent
+        ? [{ name: 'run_code' }]
+        : [
+          { name: 'mcp__dbx__sql' },
+          { name: 'mcp__grafana__query' },
+          { name: 'run_code' },
+        ]),
+    }
+    const server = installRoutes({
+      mcpManager: {
+        list: () => [
+          { name: 'dbx', configured: true, status: { state: 'connected', toolCount: 1 } },
+          { name: 'grafana', configured: true, status: { state: 'connected', toolCount: 1 } },
+        ],
+      },
+      tools: scoped,
+      agents: { get: (id: string) => (id === 'session-ptc' ? agent : undefined) },
+    })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state?sessionId=session-ptc`,
+    })
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    // The PTC root answers with run_code only; that is not "no MCP tools".
+    expect(body.state.source).toBe('computed')
+    expect(body.state.tools).toEqual({ total: 2, visible: 2 })
+    expect(body.state.servers.find(row => row.name === 'dbx')?.visibleTools).toBe(1)
+  })
+
+  it('assigns each tool to the longest matching server name', async () => {
+    await stubProfile()
+    const server = installRoutes({
+      mcpManager: {
+        list: () => [
+          { name: 'a', configured: true, status: { state: 'connected', toolCount: 1 } },
+          { name: 'a__b', configured: true, status: { state: 'connected', toolCount: 1 } },
+        ],
+      },
+      // Both are valid server names, and mcp__a__b__y also starts with mcp__a__.
+      tools: { getAll: () => [{ name: 'mcp__a__x' }, { name: 'mcp__a__b__y' }] },
+    })
+    const result = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-state?sessionId=session-nested`,
+    })
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.servers.find(row => row.name === 'a')?.tools).toBe(1)
+    expect(body.state.servers.find(row => row.name === 'a__b')?.tools).toBe(1)
+    expect(body.state.tools.total).toBe(2)
+  })
+
+  it('skips retained records and filters removed names out of hidden', async () => {
+    const { dir } = await stubProfile()
+    const server = installRoutes({
+      mcpManager: {
+        list: () => [
+          { name: 'dbx', configured: true, status: { state: 'connected', toolCount: 1 } },
+          // configured:false is what the manager keeps for a removed server.
+          { name: 'ghost', configured: false, status: { state: 'closed' } },
+        ],
+      },
+      tools: { getAll: () => [{ name: 'mcp__dbx__sql' }] },
+    })
+    const result = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-visibility`,
+      body: { sessionId: 'session-stale', hidden: ['ghost', 'dbx'] },
+    })
+    const body = result.json as { ok: boolean; state: McpSessionState }
+    expect(body.state.servers.map(row => row.name)).toEqual(['dbx'])
+    // The count and the panel only name servers that exist.
+    expect(body.state.hidden).toEqual(['dbx'])
+
+    // The file keeps the unknown name, so a same-named server restored outside
+    // the UI keeps the setting; removing it through the MCP page clears it.
+    const file = JSON.parse(
+      await readFile(join(dir, 'profile', 'mcp-session-visibility.json'), 'utf8'),
+    ) as { sessions: Record<string, readonly string[]> }
+    expect(file.sessions['session-stale']).toEqual(['dbx', 'ghost'])
   })
 })

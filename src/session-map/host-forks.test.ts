@@ -6,7 +6,7 @@
  *
  * @module dsh-session-map/session-map/host-forks.test
  */
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
@@ -21,6 +21,7 @@ import {
   type SessionQueryService,
 } from './host-forks'
 import { SESSION_FORK_ROUTE, type SessionForkRecord } from './forks'
+import { resetSessionVisibilityForTests, setSessionHidden } from '../mcp-manager/session-visibility'
 
 /** Temporary directories created by one test. */
 const created: string[] = []
@@ -36,6 +37,7 @@ async function makeTemp(): Promise<string> {
 }
 
 afterEach(async () => {
+  resetSessionVisibilityForTests()
   await Promise.all(created.splice(0).map(async root => await rm(root, { recursive: true, force: true })))
 })
 
@@ -292,5 +294,93 @@ describe('installSessionForkHost', () => {
     const missing = fakeResponse()
     await handler(fakeRequest({ method: 'GET', url: `${SESSION_FORK_ROUTE}/other` }), missing.response)
     expect(missing.status).toBe(404)
+  })
+})
+
+describe('fork MCP visibility', () => {
+  it('carries the parent Session hidden servers onto the fork', async () => {
+    const root = await makeTemp()
+    const profileDir = join(root, 'profile')
+    await mkdir(profileDir, { recursive: true })
+    await setSessionHidden(profileDir, 'parent-visible', ['grafana'])
+
+    const route: { current?: CapturedRoute } = {}
+    installSessionForkHost(fakeContext({}, route), {
+      ledgerPath: join(root, 'forks.json'),
+      env: { DSH_PROFILE_DIR: profileDir },
+    })
+    const handler = route.current?.handler
+    if (handler === undefined) throw new Error('route was not registered')
+
+    const written = fakeResponse()
+    await handler(fakeRequest({
+      method: 'POST',
+      url: `${SESSION_FORK_ROUTE}/record`,
+      body: { childId: 'fork-child', parentId: 'parent-visible' },
+    }), written.response)
+    expect(written.status).toBe(200)
+
+    const file = JSON.parse(
+      await readFile(join(profileDir, 'mcp-session-visibility.json'), 'utf8'),
+    ) as { sessions: Record<string, readonly string[]> }
+    expect(file.sessions).toEqual({
+      'parent-visible': ['grafana'],
+      'fork-child': ['grafana'],
+    })
+  })
+
+  it('leaves a fork alone when the parent hid nothing', async () => {
+    const root = await makeTemp()
+    const profileDir = join(root, 'profile')
+    await mkdir(profileDir, { recursive: true })
+
+    const route: { current?: CapturedRoute } = {}
+    installSessionForkHost(fakeContext({}, route), {
+      ledgerPath: join(root, 'forks.json'),
+      env: { DSH_PROFILE_DIR: profileDir },
+    })
+    const handler = route.current?.handler
+    if (handler === undefined) throw new Error('route was not registered')
+
+    const written = fakeResponse()
+    await handler(fakeRequest({
+      method: 'POST',
+      url: `${SESSION_FORK_ROUTE}/record`,
+      body: { childId: 'plain-child', parentId: 'plain-parent' },
+    }), written.response)
+    expect(written.status).toBe(200)
+
+    await expect(readFile(join(profileDir, 'mcp-session-visibility.json'), 'utf8'))
+      .rejects.toThrow()
+  })
+
+  it('carries an explicit "show everything" choice onto the fork', async () => {
+    const root = await makeTemp()
+    const profileDir = join(root, 'profile')
+    await mkdir(profileDir, { recursive: true })
+    // The parent chose to show every server while the profile default is off;
+    // the fork must keep that choice instead of inheriting the default.
+    await setSessionHidden(profileDir, 'parent-show', [])
+
+    const route: { current?: CapturedRoute } = {}
+    installSessionForkHost(fakeContext({}, route), {
+      ledgerPath: join(root, 'forks.json'),
+      env: { DSH_PROFILE_DIR: profileDir },
+    })
+    const handler = route.current?.handler
+    if (handler === undefined) throw new Error('route was not registered')
+
+    const written = fakeResponse()
+    await handler(fakeRequest({
+      method: 'POST',
+      url: `${SESSION_FORK_ROUTE}/record`,
+      body: { childId: 'fork-show', parentId: 'parent-show' },
+    }), written.response)
+    expect(written.status).toBe(200)
+
+    const file = JSON.parse(
+      await readFile(join(profileDir, 'mcp-session-visibility.json'), 'utf8'),
+    ) as { sessions: Record<string, readonly string[]> }
+    expect(file.sessions).toEqual({ 'parent-show': [], 'fork-show': [] })
   })
 })

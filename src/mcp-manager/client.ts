@@ -1302,6 +1302,9 @@ export function ListPage(props: {
   readonly refreshBusy: boolean
   readonly authUrl: string | null
   readonly adoptNotice: string | null
+  /** Whether the profile-default switch is being saved. */
+  readonly defaultBusy: boolean
+  readonly onSetDefault: (enabled: boolean) => void
   readonly onSearch: (value: string) => void
   readonly onFilter: (filter: FilterKind) => void
   readonly onRefresh: () => void
@@ -1344,6 +1347,8 @@ export function ListPage(props: {
     refreshBusy,
     authUrl,
     adoptNotice,
+    defaultBusy,
+    onSetDefault,
     onSearch,
     onFilter,
     onRefresh,
@@ -1583,6 +1588,30 @@ export function ListPage(props: {
                   `${chip.label} ${filterCount(state.servers, chip.id)}`,
                 )),
               ),
+              React.createElement(
+                'div',
+                { className: 'mcp-defaultRow' },
+                React.createElement(
+                  'div',
+                  { className: 'mcp-defaultText' },
+                  React.createElement('span', { className: 'mcp-defaultLabel' }, COPY.defaultLabel),
+                  React.createElement(
+                    'span',
+                    { className: 'mcp-defaultHint' },
+                    state.defaultEnabled ? COPY.defaultOn : COPY.defaultOff,
+                  ),
+                ),
+                React.createElement('button', {
+                  type: 'button',
+                  className: 'mcp-switch',
+                  'data-on': state.defaultEnabled ? 'true' : 'false',
+                  'aria-pressed': state.defaultEnabled,
+                  'aria-label': COPY.defaultLabel,
+                  title: state.defaultEnabled ? COPY.defaultOn : COPY.defaultOff,
+                  disabled: defaultBusy,
+                  onClick: (): void => { onSetDefault(!state.defaultEnabled) },
+                }),
+              ),
             ),
             adoptNotice === null
               ? null
@@ -1671,11 +1700,13 @@ export function createMcpManagerTab(
     const [authLink, setAuthLink] = React.useState<{ readonly name: string; readonly url: string } | null>(null)
     const [permBusy, setPermBusy] = React.useState(false)
     const [adoptNotice, setAdoptNotice] = React.useState<string | null>(null)
+    const [defaultBusy, setDefaultBusy] = React.useState(false)
 
     const listInFlight = React.useRef<AbortController | null>(null)
     const actionInFlight = React.useRef<AbortController | null>(null)
     const oauthInFlight = React.useRef<AbortController | null>(null)
     const permInFlight = React.useRef<AbortController | null>(null)
+    const defaultInFlight = React.useRef<AbortController | null>(null)
     const hasData = React.useRef(false)
 
     const readState = React.useCallback(async (
@@ -1730,6 +1761,7 @@ export function createMcpManagerTab(
         actionInFlight.current?.abort()
         oauthInFlight.current?.abort()
         permInFlight.current?.abort()
+        defaultInFlight.current?.abort()
       }
     }, [readState])
 
@@ -1751,6 +1783,38 @@ export function createMcpManagerTab(
         for (const timer of timers) clearTimeout(timer)
       }
     }, [readState])
+
+    /**
+     * Save the profile-wide default for new Sessions.
+     *
+     * The Host answers the saved value, so the switch follows the file even if
+     * another window changed it first.
+     */
+    function setDefault(enabled: boolean): void {
+      defaultInFlight.current?.abort()
+      const controller = new AbortController()
+      defaultInFlight.current = controller
+      setDefaultBusy(true)
+      setActionFailure(null)
+      void runtime.setSessionDefault(enabled, controller.signal).then(
+        next => {
+          if (controller.signal.aborted) return
+          setState(current => current === null ? current : { ...current, defaultEnabled: next })
+          // An open Session without its own entry changes meaning with this
+          // switch; tell the composer chip to re-read its state.
+          window.dispatchEvent(new CustomEvent('dsh-mcp-default-changed'))
+        },
+        (error: unknown) => {
+          if (controller.signal.aborted || isAbortError(error)) return
+          setActionFailure(`保存默认设置失败：${errorText(error)}`)
+        },
+      ).finally(() => {
+        if (defaultInFlight.current === controller) {
+          defaultInFlight.current = null
+          setDefaultBusy(false)
+        }
+      })
+    }
 
     /**
      * Write one answer, or one server's whole set, and adopt the state the
@@ -2268,6 +2332,8 @@ export function createMcpManagerTab(
       authUrl: authLink !== null && authLink.name === selectedName ? authLink.url : null,
       permBusy,
       adoptNotice,
+      defaultBusy,
+      onSetDefault: setDefault,
       onSearch: setSearch,
       onFilter: setFilter,
       onRefresh: () => {
