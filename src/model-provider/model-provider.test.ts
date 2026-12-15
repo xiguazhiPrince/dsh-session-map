@@ -1,5 +1,5 @@
 /**
- * 供应商文本测试：它是模型按钮旁边的独立文本，显示「供应商 · 」；
+ * 供应商文本测试：它是模型按钮旁边的独立文本，显示「供应商 • 」；
  * 当前选择与目录组的显示名从共享模型目录读取，没有 Session/选择时不渲染。
  *
  * @module dsh-session-map/model-provider/model-provider.test
@@ -30,7 +30,7 @@ function directoriesOf(snapshot: ModelDirectorySnapshotLike): ModelDirectoriesFa
 }
 
 describe('model provider text', () => {
-  it('在模型按钮旁显示「供应商 · 」文本', () => {
+  it('在模型按钮旁显示「供应商 • 」文本', () => {
     const Component = createModelProvider(directoriesOf({
       current: { provider: 'qwen-token-plan-cn', model: 'deepseek-v4.1-flash-1214' },
       groups: [{ id: 'qwen-token-plan-cn', name: '通义千问' }],
@@ -38,7 +38,7 @@ describe('model provider text', () => {
     const markup = renderToStaticMarkup(React.createElement(Component, { sessionId: 'session-1' }))
     expect(markup).toContain('dsm-model-provider')
     expect(markup).toContain('通义千问')
-    expect(markup).toContain('·')
+    expect(markup).toContain('•')
     expect(markup).not.toContain('DeepSeek V4.1 Flash')
     expect(markup).not.toContain('<button')
   })
