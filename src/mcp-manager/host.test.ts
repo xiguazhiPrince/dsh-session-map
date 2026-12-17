@@ -46,6 +46,11 @@ import {
 } from './model'
 import { policyPath, readPolicy, writePolicy } from './policy'
 import { clearPendingApprovals, requestToolApproval } from './approval-broker'
+import {
+  allowToolForSession,
+  listSessionAllows,
+  resetSessionAllowsForTests,
+} from './session-allows'
 
 /** Directories created by one test, removed afterwards. */
 const created: string[] = []
@@ -55,6 +60,7 @@ afterEach(async () => {
   clearProbeCache()
   clearOAuthFlows()
   clearPendingApprovals()
+  resetSessionAllowsForTests()
   await Promise.all(created.splice(0).map((dir) => rm(dir, { recursive: true, force: true })))
 })
 
@@ -487,6 +493,115 @@ describe('routes', () => {
       body: { id: 'anything', decision: 'maybe' },
     })
     expect(response.status).toBe(400)
+  })
+
+  it('answers a pending approval with the session decision', async () => {
+    await stubProfile()
+    const server = installRoutes()
+    const decision = requestToolApproval({
+      sessionId: 'sess-route-session',
+      server: 'dbx',
+      tool: 'dbx_execute_query',
+      toolName: 'mcp__dbx__dbx_execute_query',
+      arguments: {},
+    })
+    const listed = await invokeRoute(server, { path: `${MCP_MANAGER_ROUTE}/approvals` })
+    const pending = (listed.json as { approvals: Array<{ id: string }> }).approvals
+    expect(pending).toHaveLength(1)
+    const answered = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/approvals/answer`,
+      body: { id: pending[0]!.id, decision: 'session' },
+    })
+    expect(answered.status).toBe(200)
+    await expect(decision).resolves.toEqual({ kind: 'session' })
+  })
+
+  it('lists and revokes session-scoped allowances per Session', async () => {
+    await stubProfile()
+    const server = installRoutes()
+    const empty = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-allows?sessionId=session-allow`,
+    })
+    expect(empty.status).toBe(200)
+    expect((empty.json as { allowedTools: unknown[] }).allowedTools).toEqual([])
+
+    allowToolForSession('session-allow', 'motty-hosts', 'terminal_exec')
+    allowToolForSession('session-allow', 'dbx', 'dbx_execute_query')
+    allowToolForSession('session-other', 'dbx', 'dbx_execute_query')
+
+    const listed = await invokeRoute(server, {
+      path: `${MCP_MANAGER_ROUTE}/session-allows?sessionId=session-allow`,
+    })
+    expect((listed.json as { allowedTools: unknown[] }).allowedTools).toEqual([
+      { server: 'dbx', tool: 'dbx_execute_query' },
+      { server: 'motty-hosts', tool: 'terminal_exec' },
+    ])
+
+    const revoked = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-allows/revoke`,
+      body: { sessionId: 'session-allow', server: 'dbx', tool: 'dbx_execute_query' },
+    })
+    expect(revoked.status).toBe(200)
+    expect((revoked.json as { allowedTools: unknown[] }).allowedTools).toEqual([
+      { server: 'motty-hosts', tool: 'terminal_exec' },
+    ])
+
+    // Revoking a tool that is already gone is idempotent.
+    const again = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-allows/revoke`,
+      body: { sessionId: 'session-allow', server: 'dbx', tool: 'dbx_execute_query' },
+    })
+    expect(again.status).toBe(200)
+    expect((again.json as { allowedTools: unknown[] }).allowedTools).toEqual([
+      { server: 'motty-hosts', tool: 'terminal_exec' },
+    ])
+    // Another Session keeps its own allowance.
+    expect(listSessionAllows('session-other')).toEqual([
+      { server: 'dbx', tool: 'dbx_execute_query' },
+    ])
+
+    expect((await invokeRoute(server, { path: `${MCP_MANAGER_ROUTE}/session-allows` })).status)
+      .toBe(400)
+    expect((await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-allows/revoke`,
+      body: { sessionId: 'session-allow', server: 'bad name', tool: 'x' },
+    })).status).toBe(400)
+    expect((await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/session-allows/revoke`,
+      body: { sessionId: 'session-allow', server: 'srv' },
+    })).status).toBe(400)
+  })
+
+  it('drops session allowances when a tool permission changes or a server is removed', async () => {
+    await stubProfile()
+    const server = installRoutes()
+    allowToolForSession('session-policy', 'srv', 'tool')
+    const changed = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/tools`,
+      body: { name: 'srv', tool: 'tool', permission: 'allow' },
+    })
+    expect(changed.status).toBe(200)
+    expect(listSessionAllows('session-policy')).toEqual([])
+
+    await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/server`,
+      body: stdioBody('fs'),
+    })
+    allowToolForSession('session-policy', 'fs', 'read')
+    const removed = await invokeRoute(server, {
+      method: 'POST',
+      path: `${MCP_MANAGER_ROUTE}/remove`,
+      body: { name: 'fs' },
+    })
+    expect(removed.status).toBe(200)
+    expect(listSessionAllows('session-policy')).toEqual([])
   })
 
   it('imports and exports mcpServers JSON', async () => {

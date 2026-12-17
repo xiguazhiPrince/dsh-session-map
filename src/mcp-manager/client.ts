@@ -1839,6 +1839,11 @@ export function createMcpManagerTab(
           if (controller.signal.aborted) return
           setState(next)
           setUpdatedAt(next.updatedAt || new Date().toISOString())
+          // A permission edit can make an existing temporary allowance
+          // irrelevant (放行/禁止); the composer strip re-reads its list.
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('dsh-mcp-policy-changed'))
+          }
         } catch (error) {
           if (controller.signal.aborted || isAbortError(error)) return
           setActionFailure(errorText(error))

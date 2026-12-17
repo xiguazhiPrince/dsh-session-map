@@ -98,6 +98,7 @@ import {
   setSessionHidden,
 } from './session-visibility'
 import { answerPendingApproval, clearPendingApprovals, listPendingApprovals, noteApprovalClientSeen } from './approval-broker'
+import { listSessionAllows, revokeToolForSession } from './session-allows'
 import {
   isPermission,
   permissionOf,
@@ -221,6 +222,8 @@ const ENDPOINT_METHODS: Readonly<Record<string, string>> = {
   '/session-state': 'GET',
   '/session-visibility': 'POST',
   '/session-default': 'POST',
+  '/session-allows': 'GET',
+  '/session-allows/revoke': 'POST',
 }
 
 /** Effect label the route registration is owned by. */
@@ -2043,6 +2046,55 @@ async function handleSessionDefault(
 }
 
 /**
+ * List one Session's temporary tool allowances for the composer strip.
+ *
+ * Only the live Host knows them: their scope is the Session, not the profile,
+ * and they intentionally never reach the policy file.
+ *
+ * @param url - request URL carrying `sessionId`.
+ * @param response - route response.
+ */
+async function handleSessionAllows(
+  url: URL,
+  response: RouteResponse,
+): Promise<void> {
+  const sessionId = sessionIdFrom(url.searchParams.get('sessionId'))
+  if (sessionId === undefined) throw new McpInputError('sessionId 无效或缺失')
+  sendJson(response, 200, { ok: true, allowedTools: listSessionAllows(sessionId) })
+}
+
+/**
+ * Revoke one temporary allowance from one Session.
+ *
+ * Revoking is idempotent: answering the fresh list after a grant that was
+ * already gone keeps two windows from fighting over the same row.
+ *
+ * @param request - request carrying `{ sessionId, server, tool }`.
+ * @param response - route response with the remaining allowances.
+ */
+async function handleSessionAllowRevoke(
+  request: RouteRequest,
+  response: RouteResponse,
+): Promise<void> {
+  const body = await readJsonBody(request, MCP_MAX_BODY_BYTES)
+  if (!body.ok) {
+    sendFailure(response, body.status, 'bad-request', body.message)
+    return
+  }
+  const value = isObject(body.value) ? body.value : {}
+  const sessionId = sessionIdFrom(value.sessionId)
+  if (sessionId === undefined) throw new McpInputError('sessionId 无效或缺失')
+  const server = nonEmptyString(value.server)
+  if (server === undefined || !MCP_SERVER_NAME_RE.test(server)) {
+    throw new McpInputError('服务器名称不合法')
+  }
+  const tool = nonEmptyString(value.tool)
+  if (tool === undefined) throw new McpInputError('tool 缺失')
+  revokeToolForSession(sessionId, server, tool)
+  sendJson(response, 200, { ok: true, allowedTools: listSessionAllows(sessionId) })
+}
+
+/**
  * Retry one server: drop its cached probe and, for a stdio row, re-apply the
  * loader entry so a dead child process is respawned. Answers with a fresh
  * state so the caller does not need a second round trip.
@@ -2278,8 +2330,8 @@ async function handleApprovalAnswer(
   const body = await readBodyRecord(request)
   const id = requiredField(body, 'id')
   const decision = body.decision
-  if (decision !== 'allow' && decision !== 'deny' && decision !== 'always') {
-    throw new McpHostError('bad-request', 'decision 必须是 allow / deny / always')
+  if (decision !== 'allow' && decision !== 'deny' && decision !== 'always' && decision !== 'session') {
+    throw new McpHostError('bad-request', 'decision 必须是 allow / deny / always / session')
   }
   if (!answerPendingApproval(id, decision)) {
     throw new McpHostError('not-found', '这次审批已经结束')
@@ -2743,6 +2795,12 @@ async function dispatch(
       return
     case '/session-default':
       await handleSessionDefault(request, response)
+      return
+    case '/session-allows':
+      await handleSessionAllows(url, response)
+      return
+    case '/session-allows/revoke':
+      await handleSessionAllowRevoke(request, response)
       return
     default:
       throw new McpHostError('bad-request', `未知的接口：${method} ${url.pathname}`)

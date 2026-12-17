@@ -35,6 +35,7 @@ import { createAgentInstructionsRuntime, createAgentInstructionsTab } from '../a
 import { createMcpManagerRuntime, createMcpManagerTab } from '../mcp-manager/client'
 import { installMcpApprovalClient } from '../mcp-manager/approval-overlay'
 import { createMcpSessionChip } from '../mcp-manager/session-chip'
+import { createMcpSessionAllowsStrip } from '../mcp-manager/session-allow-strip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installBtw } from '../btw'
 import { installModelProvider } from '../model-provider'
@@ -331,6 +332,15 @@ export function apply(ctx: Context): void {
     { name: 'conversation.input.left', id: 'session-map-mcp-session', order: 30 },
     McpSessionChip,
   )), 'mcp-session: composer chip')
+
+  // Tools allowed「仅本会话允许」are listed above the composer card, with a
+  // revoke per row. The slot receives the current Session id, and the strip
+  // renders nothing while this Session has no temporary allowance.
+  const McpSessionAllowsStrip = createMcpSessionAllowsStrip(mcpRuntime)
+  ctx.effect(() => slots.inject('conversation.input.dock', () => slots.register(
+    { name: 'conversation.input.dock', id: 'session-map-mcp-allows', order: 10 },
+    McpSessionAllowsStrip,
+  )), 'mcp-session-allows: composer dock')
 
   // Every shipped fork entry point goes through the public client
   // `sessions.fork`, and the Host records no source id of its own. Observe that

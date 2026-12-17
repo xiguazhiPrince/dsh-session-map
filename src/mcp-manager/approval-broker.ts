@@ -54,6 +54,7 @@ export type McpApprovalResult =
   | { readonly kind: 'allow' }
   | { readonly kind: 'deny' }
   | { readonly kind: 'always' }
+  | { readonly kind: 'session' }
   | { readonly kind: 'timeout' }
   | { readonly kind: 'cancelled' }
   | { readonly kind: 'unavailable'; readonly reason: McpApprovalStopReason }
@@ -190,6 +191,36 @@ export function answerPendingApproval(id: string, decision: McpApprovalDecision)
   if (entry === undefined) return false
   entry.settle({ kind: decision })
   return true
+}
+
+/**
+ * Settle every other pending request for one Session's exact tool.
+ *
+ * Answering「仅本会话允许」grants the tool for the rest of the Session, so a
+ * second call to the same tool that was already waiting for its own card must
+ * not ask again. Requests from other Sessions, or for other tools, are left
+ * untouched.
+ *
+ * @param sessionId - Session that just gained the allowance.
+ * @param server - MCP server name.
+ * @param tool - raw tool name on that server.
+ * @param result - settlement to apply; defaults to the session grant.
+ * @returns how many queued requests were settled.
+ */
+export function settlePendingApprovalsForTool(
+  sessionId: string,
+  server: string,
+  tool: string,
+  result: McpApprovalResult = { kind: 'session' },
+): number {
+  let settled = 0
+  for (const entry of [...PENDING.values()]) {
+    const view = entry.view
+    if (view.sessionId !== sessionId || view.server !== server || view.tool !== tool) continue
+    entry.settle(result)
+    settled += 1
+  }
+  return settled
 }
 
 /** Settle every request as cancelled; used when the Host tears down or in tests. */

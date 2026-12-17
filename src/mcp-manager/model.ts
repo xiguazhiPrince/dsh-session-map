@@ -346,7 +346,15 @@ export interface McpGateHealth {
 }
 
 /** One answer the interactive MCP approval card can return. */
-export type McpApprovalDecision = 'allow' | 'deny' | 'always'
+export type McpApprovalDecision = 'allow' | 'deny' | 'always' | 'session'
+
+/** One tool allowed only inside the Session that granted it. */
+export interface McpSessionAllowedTool {
+  /** MCP server name. */
+  readonly server: string
+  /** Raw tool name on the server. */
+  readonly tool: string
+}
 
 /** One argument row shown on the approval card. */
 export interface McpApprovalField {
@@ -514,6 +522,10 @@ export type McpAdoptEnvelope = McpEnvelope<{
 export type McpOkEnvelope = McpEnvelope<{ readonly warning?: McpWarning }>
 /** One Session's MCP visibility, as the composer chip reads and writes it. */
 export type McpSessionStateEnvelope = McpEnvelope<{ readonly state: McpSessionState }>
+/** One Session's temporary tool allowances, as the composer strip reads them. */
+export type McpSessionAllowedToolsEnvelope = McpEnvelope<{
+  readonly allowedTools: readonly McpSessionAllowedTool[]
+}>
 
 /** Raw patch row shape (before UI mapping). */
 export interface McpPatchRow {
@@ -810,6 +822,17 @@ export function stateFromEnvelope(body: McpStateEnvelope): McpManagerState {
 export function sessionStateFromEnvelope(body: McpSessionStateEnvelope): McpSessionState {
   if (!body.ok) throw new Error(body.error.message)
   return body.state
+}
+
+/**
+ * Unwrap one Session's temporary tool-allowance envelope.
+ * @param body - Host JSON.
+ */
+export function sessionAllowedToolsFromEnvelope(
+  body: McpSessionAllowedToolsEnvelope,
+): readonly McpSessionAllowedTool[] {
+  if (!body.ok) throw new Error(body.error.message)
+  return body.allowedTools
 }
 
 /**

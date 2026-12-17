@@ -13,6 +13,12 @@ import {
 } from './session-visibility'
 import { readPolicy } from './policy'
 import { writePolicy } from './policy'
+import {
+  allowToolForSession,
+  isToolAllowedInSession,
+  resetSessionAllowsForTests,
+  revokeToolForSession,
+} from './session-allows'
 
 /**
  * Minimal stand-ins for the pieces the gate touches.
@@ -115,6 +121,7 @@ async function gateDir(): Promise<string> {
 
 afterEach(() => {
   resetSessionVisibilityForTests()
+  resetSessionAllowsForTests()
   clearPendingApprovals()
 })
 
@@ -345,6 +352,248 @@ describe('custom approval takeover', () => {
 
       const records = readApprovalAudit(auditDirOf(dir), 'sess-cancel')
       expect(records[records.length - 1]).toMatchObject({ kind: 'decided', outcome: 'cancel' })
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('session-scoped allowances', () => {
+  it('skips the card for the same Session only and writes no policy', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask', other: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+
+      const h = harness(['mcp__srv__b', 'mcp__srv__other'])
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const callWith = (sessionId: string, name = 'mcp__srv__b') => h.call(
+        'tools/pre-execute',
+        {
+          name,
+          arguments: {},
+          agent: { id: sessionId, inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      )
+
+      const first = callWith('sess-session')
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-session')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-session')[0]!.id, 'session')
+      expect(((await first)[0] as { kind: string }).kind).toBe('allow')
+      expect(next).toHaveBeenCalledTimes(1)
+      // The profile policy stays 「问我」; only Host memory holds the allowance.
+      expect((await readPolicy(dir)).servers.srv?.tools.b).toBe('ask')
+
+      const records = readApprovalAudit(auditDirOf(dir), 'sess-session')
+      expect(records.map(record => record.kind)).toEqual(['asked', 'decided'])
+      expect(records[1]).toMatchObject({
+        kind: 'decided',
+        outcome: 'session',
+        policyWritten: false,
+      })
+
+      // Same Session and tool: no card, runs straight away.
+      expect(((await callWith('sess-session'))[0] as { kind: string }).kind).toBe('allow')
+      expect(next).toHaveBeenCalledTimes(2)
+      expect(listPendingApprovals('sess-session')).toHaveLength(0)
+
+      // Same Session, other tool still asks.
+      const otherTool = callWith('sess-session', 'mcp__srv__other')
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-session')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-session')[0]!.id, 'deny')
+      expect(((await otherTool)[0] as { kind: string }).kind).toBe('deny')
+
+      // Another Session still asks for the same tool.
+      const otherSession = callWith('sess-other')
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-other')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-other')[0]!.id, 'allow')
+      expect(((await otherSession)[0] as { kind: string }).kind).toBe('allow')
+
+      // Revoking turns the next call back into a card.
+      revokeToolForSession('sess-session', 'srv', 'b')
+      const afterRevoke = callWith('sess-session')
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-session')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-session')[0]!.id, 'allow')
+      expect(((await afterRevoke)[0] as { kind: string }).kind).toBe('allow')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed and records no allowance when the session decision cannot be audited', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+
+      let writes = 0
+      const auditSink = (): void => {
+        writes += 1
+        if (writes > 1) throw new Error('disk full')
+      }
+      const h = harness(['mcp__srv__b'])
+      installMcpToolGate(h.scope as unknown as Context, dir, {
+        auditDir: auditDirOf(dir),
+        auditSink,
+      })
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const running = h.call(
+        'tools/pre-execute',
+        {
+          name: 'mcp__srv__b',
+          arguments: {},
+          agent: { id: 'sess-session-fail', inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      )
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-session-fail')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-session-fail')[0]!.id, 'session')
+      const result = (await running)[0] as { kind: string; info?: { readonly code?: string } }
+      expect(result.kind).toBe('deny')
+      expect(result.info?.code).toBe('APPROVAL_UNAVAILABLE')
+      expect(next).not.toHaveBeenCalled()
+      expect(isToolAllowedInSession('sess-session-fail', 'srv', 'b')).toBe(false)
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('settles a parallel queued call for the same Session and tool', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+
+      const h = harness(['mcp__srv__b'])
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const run = () => h.call(
+        'tools/pre-execute',
+        {
+          name: 'mcp__srv__b',
+          arguments: {},
+          agent: { id: 'sess-parallel', inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      )
+      const first = run()
+      const second = run()
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-parallel')).toHaveLength(2)
+      })
+      answerPendingApproval(listPendingApprovals('sess-parallel')[0]!.id, 'session')
+      const results = await Promise.all([first, second])
+      expect(results.map(item => (item[0] as { kind: string }).kind)).toEqual(['allow', 'allow'])
+      expect(next).toHaveBeenCalledTimes(2)
+      expect(listPendingApprovals('sess-parallel')).toHaveLength(0)
+
+      const decided = readApprovalAudit(auditDirOf(dir), 'sess-parallel')
+        .filter(record => record.kind === 'decided')
+      expect(decided.map(record => (record as { outcome?: string }).outcome))
+        .toEqual(['session', 'session'])
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('prunes a session allowance when the policy stops asking', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+      const h = harness(['mcp__srv__b'])
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      allowToolForSession('sess-prune', 'srv', 'b')
+
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'allow' } } },
+      })
+      await reloadGatePolicy(dir)
+      expect(isToolAllowedInSession('sess-prune', 'srv', 'b')).toBe(false)
+
+      // Going back to 「问我」 must not revive the old allowance.
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const running = h.call(
+        'tools/pre-execute',
+        {
+          name: 'mcp__srv__b',
+          arguments: {},
+          agent: { id: 'sess-prune', inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      )
+      await vi.waitFor(() => {
+        expect(listPendingApprovals('sess-prune')).toHaveLength(1)
+      })
+      answerPendingApproval(listPendingApprovals('sess-prune')[0]!.id, 'deny')
+      expect(((await running)[0] as { kind: string }).kind).toBe('deny')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('keeps a hidden Session deny above a session allowance', async () => {
+    const dir = await gateDir()
+    try {
+      await writePolicy(dir, {
+        version: 1,
+        servers: { srv: { fallback: 'deny', tools: { b: 'ask' } } },
+      })
+      await reloadGatePolicy(dir)
+      const h = harness(['mcp__srv__b'])
+      installMcpToolGate(h.scope as unknown as Context, dir, { auditDir: auditDirOf(dir) })
+      allowToolForSession('sess-hidden', 'srv', 'b')
+      await setSessionHidden(dir, 'sess-hidden', ['srv'])
+
+      const next = vi.fn(async () => ({ kind: 'allow' }))
+      const result = (await h.call(
+        'tools/pre-execute',
+        {
+          name: 'mcp__srv__b',
+          arguments: {},
+          agent: { id: 'sess-hidden', inject: vi.fn() },
+          signal: new AbortController().signal,
+        },
+        next,
+      ))[0] as { kind: string; reason?: string }
+      expect(result.kind).toBe('deny')
+      expect(result.reason).toContain('隐藏')
+      expect(listPendingApprovals('sess-hidden')).toHaveLength(0)
+      expect(next).not.toHaveBeenCalled()
     } finally {
       await rm(dir, { recursive: true, force: true })
     }

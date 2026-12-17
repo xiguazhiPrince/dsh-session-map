@@ -47,7 +47,7 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 <body>
 
 <!-- ============ PAGE 1 · 标准「问我」审批 ============ -->
-<section data-id="approval" data-type="page" data-name="审批 · 问我" data-canvas="0,0" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
+<section data-id="approval" data-type="page" data-canvas="0,0" data-name="审批 · 问我" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
   <div data-id="approval__app" data-type="frame" style="display:flex;flex-direction:column;width:100%;height:100%">
     <div data-id="approval__topbar" data-type="frame" style="display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 28px;flex-shrink:0;border-width:0 0 1px 0;border-style:solid;border-color:#20252e">
       <div data-id="approval__brand" data-type="frame" style="display:flex;align-items:center;gap:10px">
@@ -124,7 +124,7 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 
           <div data-id="approval__headlineBlock" data-type="frame" style="display:flex;flex-direction:column;gap:5px">
             <p data-id="approval__headline" data-type="text" style="font-size:20px;font-weight:700;color:#e8ecf3">允许运行 terminal_exec？</p>
-            <p data-id="approval__description" data-type="text" style="font-size:13px;line-height:1.55;color:#a7b0bf">该工具被设为「问我」，批准只影响这一次调用；模型会继续执行并读取命令输出。</p>
+            <p data-id="approval__description" data-type="text" style="font-size:13px;line-height:1.55;color:#a7b0bf">该工具被设为「问我」。批准默认只影响这一次调用；「仅本会话允许」在本会话内不再询问，可在输入框上方撤销；「总是放行」会写入本机工具权限。</p>
           </div>
 
           <div data-id="approval__params" data-type="frame" style="display:flex;flex-direction:column;gap:8px;padding:12px 14px;background-color:#0f1319;border:1px solid #262d38;border-radius:12px">
@@ -158,16 +158,106 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 
         <div data-id="approval__actions" data-type="frame" style="display:flex;align-items:center;gap:10px;padding:14px 20px;flex-shrink:0;background-color:#12161d;border-width:1px 0 0 0;border-style:solid;border-color:#262d38">
           <div data-id="approval__alwaysNote" data-type="frame" style="display:flex;flex:1 1 0%">
-            <p data-id="approval__alwaysNoteText" data-type="text" style="font-size:11px;color:#78828f">「总是放行」会把该工具权限改为「放行」，可随时改回</p>
+            <p data-id="approval__alwaysNoteText" data-type="text" style="font-size:11px;color:#78828f">「仅本会话允许」可在输入框上方撤销；「总是放行」会写入本机权限</p>
           </div>
-          <div data-id="approval__rejectBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border:1px solid #4a2f35;border-radius:9px">
+          <div data-id="approval__allowAlwaysBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:32px;padding:0 8px;background-color:transparent;border-radius:9px;border:1px solid transparent">
+            <p data-id="approval__allowAlwaysText" data-type="text" style="font-size:12px;font-weight:500;color:#8f9aa9">总是放行</p>
+          </div><div data-id="approval__rejectBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border:1px solid #4a2f35;border-radius:9px">
             <p data-id="approval__rejectText" data-type="text" style="font-size:12px;font-weight:600;color:#f2777a">拒绝</p>
           </div>
-          <div data-id="approval__allowOnceBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;background-color:#1b212b;border:1px solid #3a424f;border-radius:9px">
-            <p data-id="approval__allowOnceText" data-type="text" style="font-size:12px;font-weight:600;color:#e8ecf3">允许一次</p>
+          <div data-id="approval__allowSessionBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 14px;background-color:#1a2638;border:1px solid #33507a;border-radius:9px">
+  <p data-id="approval__allowSessionText" data-type="text" style="font-size:12px;font-weight:600;color:#a9c8ff">仅本会话允许</p>
+</div><div data-id="approval__allowOnceBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border:1px solid #6ea8fe;border-radius:9px">
+            <p data-id="approval__allowOnceText" data-type="text" style="font-size:12px;font-weight:700;color:#0b0d12">允许一次</p>
           </div>
-          <div data-id="approval__allowAlwaysBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border-radius:9px">
-            <p data-id="approval__allowAlwaysText" data-type="text" style="font-size:12px;font-weight:700;color:#0b0d12">总是放行</p>
+          
+        </div>
+      </div>
+    </div>
+  </div>
+</section><section data-id="session" data-type="page" data-canvas="4500,0" data-name="会话内允许 · 生效" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
+  <div data-id="session__app" data-type="frame" style="display:flex;flex-direction:column;width:100%;height:100%">
+    <div data-id="session__topbar" data-type="frame" style="display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 28px;flex-shrink:0;border-width:0 0 1px 0;border-style:solid;border-color:#20252e">
+      <div data-id="session__brand" data-type="frame" style="display:flex;align-items:center;gap:10px">
+        <div data-id="session__brandMark" data-type="frame" style="display:flex;align-items:center;justify-content:center;width:22px;height:22px;background-color:#6ea8fe;border-radius:6px">
+          <p data-id="session__brandMarkText" data-type="text" style="font-size:11px;font-weight:700;color:#0b0d12">D</p>
+        </div>
+        <p data-id="session__brandName" data-type="text" style="font-size:13px;font-weight:600;color:#c8d0dc">DeepSeek Harness</p>
+        <div data-id="session__brandDot" data-type="shape" data-kind="ellipse" style="width:3px;height:3px;background-color:#4a5260;border-radius:50%"></div>
+        <p data-id="session__sessionTitle" data-type="text" style="font-size:12px;color:#7f8a9b">查看 MCP 代码</p>
+      </div>
+      <div data-id="session__topbarRight" data-type="frame" style="display:flex;align-items:center;gap:10px">
+        <div data-id="session__modeChip" data-type="frame" style="display:flex;align-items:center;gap:6px;padding:4px 9px;background-color:#171c25;border:1px solid #2a313d;border-radius:9999px">
+          <div data-id="session__modeDot" data-type="shape" data-kind="ellipse" style="width:6px;height:6px;background-color:#5ad19a;border-radius:50%"></div>
+          <p data-id="session__modeText" data-type="text" style="font-size:11px;color:#9aa4b2">工作区内修改</p>
+        </div>
+        <div data-id="session__avatar" data-type="shape" data-kind="ellipse" style="width:26px;height:26px;background-color:#2a3441;border-radius:50%"></div>
+      </div>
+    </div>
+
+    <div data-id="session__main" data-type="frame" style="display:flex;flex-direction:column;align-items:center;flex:1 1 0%;overflow:hidden;padding:26px 0 10px 0">
+      <div data-id="session__chat" data-type="frame" style="display:flex;flex-direction:column;width:860px;gap:16px">
+        <div data-id="session__userRow" data-type="frame" style="display:flex;justify-content:flex-end">
+          <div data-id="session__userBubble" data-type="frame" style="display:flex;max-width:600px;padding:11px 14px;background-color:#1c2532;border:1px solid #2a3441;border-radius:14px">
+            <p data-id="session__userText" data-type="text" style="font-size:13px;line-height:1.55;color:#dfe5ee">帮我查一下 3080 端口现在被哪个进程占着。</p>
+          </div>
+        </div>
+        <div data-id="session__assistantRow" data-type="frame" style="display:flex;align-items:flex-start;gap:10px">
+          <div data-id="session__assistantAvatar" data-type="frame" style="display:flex;align-items:center;justify-content:center;width:26px;height:26px;background-color:#22324a;border-radius:9999px;flex-shrink:0">
+            <p data-id="session__assistantAvatarText" data-type="text" style="font-size:10px;font-weight:700;color:#8ab4ff">D</p>
+          </div>
+          <div data-id="session__assistantTextWrap" data-type="frame" style="display:flex;flex-direction:column;gap:8px;padding:2px 0 0 0">
+            <p data-id="session__assistantText" data-type="text" style="font-size:13px;line-height:1.6;color:#aab4c2">已经在本会话内允许 motty-hosts 的 terminal_exec，命令输出如下。这个工具本会话内不会再询问你；要收回权限，点输入框上方的「撤销」。</p>
+            <div data-id="session__toolLine" data-type="frame" style="display:flex;align-items:center;gap:8px">
+              <p data-id="session__toolLineName" data-type="text" style="font-size:11px;color:#7f8a9b;font-family:var(--font-mono)">mcp__motty-hosts__terminal_exec</p>
+              <div data-id="session__toolLineChip" data-type="frame" style="display:flex;padding:2px 7px;background-color:#13251d;border:1px solid #235c43;border-radius:9999px">
+                <p data-id="session__toolLineChipText" data-type="text" style="font-size:10px;font-weight:600;color:#5ad19a">本会话内允许 · 已执行</p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div data-id="session__composer" data-type="frame" style="display:flex;flex-direction:column;align-items:center;gap:10px;padding:0 24px 26px 24px;flex-shrink:0">
+      <div data-id="session__allowed" data-type="frame" style="display:flex;flex-direction:column;width:820px;overflow:hidden;background-color:#12161d;border:1px solid #262d38;border-radius:14px">
+        <div data-id="session__allowedHead" data-type="frame" style="display:flex;align-items:center;gap:8px;padding:9px 14px;background-color:#151a22;border-width:0 0 1px 0;border-style:solid;border-color:#232a35">
+          <div data-id="session__allowedDot" data-type="shape" data-kind="ellipse" style="width:6px;height:6px;background-color:#6ea8fe;border-radius:50%"></div>
+          <p data-id="session__allowedTitle" data-type="text" style="font-size:11.5px;font-weight:600;color:#c8d0dc">本会话内允许</p>
+          <p data-id="session__allowedHint" data-type="text" style="font-size:11px;color:#7f8a9b">仅当前会话生效，新开会话自动清除</p>
+          <div data-id="session__allowedSpacer" data-type="frame" style="flex:1 1 0%"></div>
+          <p data-id="session__allowedCount" data-type="text" style="font-size:11px;color:#8f9aa9">2 个工具</p>
+        </div>
+        <div data-id="session__row1" data-type="frame" style="display:flex;align-items:center;gap:8px;padding:9px 14px;border-width:0 0 1px 0;border-style:solid;border-color:#1f2530">
+          <p data-id="session__row1Server" data-type="text" style="font-size:12px;font-weight:600;color:#c8d0dc">motty-hosts</p>
+          <div data-id="session__row1Sep" data-type="shape" data-kind="ellipse" style="width:3px;height:3px;background-color:#4a5260;border-radius:50%"></div>
+          <p data-id="session__row1Tool" data-type="text" style="font-size:12px;color:#e8ecf3;font-family:var(--font-mono)">terminal_exec</p>
+          <div data-id="session__row1Spacer" data-type="frame" style="flex:1 1 0%"></div>
+          <div data-id="session__row1Revoke" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:26px;padding:0 11px;background-color:#1b212b;border:1px solid #3a424f;border-radius:7px">
+            <p data-id="session__row1RevokeText" data-type="text" style="font-size:11px;font-weight:600;color:#c8d0dc">撤销</p>
+          </div>
+        </div>
+        <div data-id="session__row2" data-type="frame" style="display:flex;align-items:center;gap:8px;padding:9px 14px">
+          <p data-id="session__row2Server" data-type="text" style="font-size:12px;font-weight:600;color:#c8d0dc">dbx</p>
+          <div data-id="session__row2Sep" data-type="shape" data-kind="ellipse" style="width:3px;height:3px;background-color:#4a5260;border-radius:50%"></div>
+          <p data-id="session__row2Tool" data-type="text" style="font-size:12px;color:#e8ecf3;font-family:var(--font-mono)">dbx_execute_query</p>
+          <div data-id="session__row2Spacer" data-type="frame" style="flex:1 1 0%"></div>
+          <div data-id="session__row2Revoke" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:26px;padding:0 11px;background-color:#1b212b;border:1px solid #3a424f;border-radius:7px">
+            <p data-id="session__row2RevokeText" data-type="text" style="font-size:11px;font-weight:600;color:#c8d0dc">撤销</p>
+          </div>
+        </div>
+      </div>
+
+      <div data-id="session__input" data-type="frame" style="display:flex;flex-direction:column;gap:12px;width:820px;padding:12px 14px 10px 14px;background-color:#151920;border:1px solid #2c333f;border-radius:16px;box-shadow:0 24px 64px #00000040">
+        <p data-id="session__placeholder" data-type="text" style="font-size:13px;color:#8f9aa9">给 DeepSeek 发消息…</p>
+        <div data-id="session__inputBar" data-type="frame" style="display:flex;align-items:center;gap:8px">
+          <div data-id="session__perm" data-type="frame" style="display:flex;align-items:center;gap:6px;padding:4px 9px;background-color:#171c25;border:1px solid #2a313d;border-radius:9999px">
+            <div data-id="session__permDot" data-type="shape" data-kind="ellipse" style="width:6px;height:6px;background-color:#5ad19a;border-radius:50%"></div>
+            <p data-id="session__permText" data-type="text" style="font-size:11px;color:#9aa4b2">工作区内修改</p>
+          </div>
+          <div data-id="session__inputSpacer" data-type="frame" style="flex:1 1 0%"></div>
+          <div data-id="session__send" data-type="frame" style="display:flex;align-items:center;justify-content:center;width:30px;height:30px;background-color:#6ea8fe;border-radius:9999px">
+            <p data-id="session__sendText" data-type="text" style="font-size:14px;font-weight:700;color:#0b0d12">↑</p>
           </div>
         </div>
       </div>
@@ -176,7 +266,7 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 </section>
 
 <!-- ============ PAGE 2 · 总是放行确认 ============ -->
-<section data-id="always" data-type="page" data-name="总是放行 · 确认" data-canvas="1500,0" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
+<section data-id="always" data-type="page" data-canvas="1500,0" data-name="总是放行 · 确认" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
   <div data-id="always__app" data-type="frame" style="display:flex;flex-direction:column;width:100%;height:100%">
     <div data-id="always__topbar" data-type="frame" style="display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 28px;flex-shrink:0;border-width:0 0 1px 0;border-style:solid;border-color:#20252e">
       <div data-id="always__brand" data-type="frame" style="display:flex;align-items:center;gap:10px">
@@ -222,21 +312,19 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
           <div data-id="always__headDivider" data-type="shape" data-kind="rect" style="width:1px;height:12px;background-color:#333b48"></div>
           <p data-id="always__headKind" data-type="text" style="font-size:12px;color:#8d97a6">总是放行 · MCP 工具</p>
           <div data-id="always__headSpacer" data-type="frame" style="flex:1 1 0%"></div>
-          <p data-id="always__headBack" data-type="text" style="font-size:11px;color:#6ea8fe">← 返回审批</p>
+          <p data-id="always__headCount" data-type="text" style="font-size:11px;color:#8f9aa9">1 / 1</p>
         </div>
 
         <div data-id="always__body" data-type="frame" style="display:flex;flex-direction:column;gap:16px;padding:20px">
           <div data-id="always__headlineBlock" data-type="frame" style="display:flex;flex-direction:column;gap:5px">
             <p data-id="always__headline" data-type="text" style="font-size:20px;font-weight:700;color:#e8ecf3">总是放行 terminal_exec？</p>
-            <p data-id="always__description" data-type="text" style="font-size:13px;line-height:1.55;color:#a7b0bf">这次调用会立即执行，同时把这台服务器的这个工具权限从「问我」改成「放行」；以后不再弹窗，其他工具不受影响。</p>
+            <p data-id="always__description" data-type="text" style="font-size:13px;line-height:1.55;color:#a7b0bf">这次调用会立即执行，同时把 motty-hosts 上这个工具的权限从「问我」改成「放行」；以后不再弹窗，其他工具不受影响。</p>
           </div>
 
           <div data-id="always__rule" data-type="frame" style="display:flex;flex-direction:column;gap:10px;padding:14px;background-color:#0f1319;border:1px solid #262d38;border-radius:12px">
             <div data-id="always__ruleHead" data-type="frame" style="display:flex;align-items:center;justify-content:space-between">
               <p data-id="always__ruleTitle" data-type="text" style="font-size:11px;font-weight:600;color:#9aa4b2">将写入的规则</p>
-              <div data-id="always__ruleChip" data-type="frame" style="display:flex;padding:3px 8px;background-color:#13251d;border:1px solid #235c43;border-radius:9999px">
-                <p data-id="always__ruleChipText" data-type="text" style="font-size:10px;font-weight:600;color:#5ad19a">放行</p>
-              </div>
+              
             </div>
             <div data-id="always__ruleRow1" data-type="frame" style="display:flex;align-items:baseline;gap:14px">
               <p data-id="always__ruleKey1" data-type="text" style="width:64px;font-size:11px;color:#7f8a9b">服务器</p>
@@ -255,23 +343,23 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
             </div>
             <div data-id="always__ruleRow4" data-type="frame" style="display:flex;align-items:baseline;gap:14px">
               <p data-id="always__ruleKey4" data-type="text" style="width:64px;font-size:11px;color:#7f8a9b">生效</p>
-              <p data-id="always__ruleVal4" data-type="text" style="font-size:12px;color:#e8ecf3">下一次调用直接执行，不再弹窗</p>
+              <p data-id="always__ruleVal4" data-type="text" style="font-size:12px;color:#e8ecf3">下一次调用直接执行</p>
             </div>
           </div>
 
           <div data-id="always__note" data-type="frame" style="display:flex;align-items:flex-start;gap:9px;padding:11px 12px;background-color:#2a2114;border:1px solid #4a3a1c;border-radius:10px">
             <div data-id="always__noteIcon" data-type="shape" data-kind="ellipse" style="width:6px;height:6px;background-color:#f0b35b;flex-shrink:0;border-radius:50%"></div>
-            <p data-id="always__noteText" data-type="text" style="font-size:11.5px;line-height:1.55;color:#cbb07a">这是持久化设置：重启 DSH 后仍然生效。以后可在 MCP 页把这一项改回「问我」或「禁止」。</p>
+            <p data-id="always__noteText" data-type="text" style="font-size:11.5px;line-height:1.55;color:#cbb07a">这是持久化设置：重启 DSH 后仍然生效。随时可以在 MCP 页把这一项改回「问我」或「禁止」。</p>
           </div>
         </div>
 
-        <div data-id="always__actions" data-type="frame" style="display:flex;align-items:center;justify-content:flex-end;gap:10px;padding:14px 20px;flex-shrink:0;background-color:#12161d;border-width:1px 0 0 0;border-style:solid;border-color:#262d38">
+        <div data-id="always__actions" data-type="frame" style="display:flex;align-items:center;justify-content:flex-start;gap:10px;padding:14px 20px;flex-shrink:0;background-color:#12161d;border-width:1px 0 0 0;border-style:solid;border-color:#262d38">
           <div data-id="always__cancelBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border:1px solid #3a424f;border-radius:9px">
             <p data-id="always__cancelText" data-type="text" style="font-size:12px;font-weight:600;color:#c8d0dc">取消</p>
-          </div>
-          <div data-id="always__confirmBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border-radius:9px">
+          </div><div data-id="always__confirmBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border-radius:9px">
             <p data-id="always__confirmText" data-type="text" style="font-size:12px;font-weight:700;color:#0b0d12">确认并总是放行</p>
           </div>
+          
         </div>
       </div>
     </div>
@@ -279,7 +367,7 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 </section>
 
 <!-- ============ PAGE 3 · 完全权限模式 ============ -->
-<section data-id="full" data-type="page" data-name="完全权限模式" data-canvas="3000,0" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
+<section data-id="full" data-type="page" data-canvas="3000,0" data-name="完全权限模式" style="width:1440px;height:900px;overflow:hidden;background-color:#0b0d12">
   <div data-id="full__app" data-type="frame" style="display:flex;flex-direction:column;width:100%;height:100%">
     <div data-id="full__topbar" data-type="frame" style="display:flex;align-items:center;justify-content:space-between;height:56px;padding:0 28px;flex-shrink:0;border-width:0 0 1px 0;border-style:solid;border-color:#20252e">
       <div data-id="full__brand" data-type="frame" style="display:flex;align-items:center;gap:10px">
@@ -397,17 +485,19 @@ svg:not([data-fill]) > :not([fill]):not([stroke]){fill:none;stroke:currentColor;
 
         <div data-id="full__actions" data-type="frame" style="display:flex;align-items:center;gap:10px;padding:14px 20px;flex-shrink:0;background-color:#12161d;border-width:1px 0 0 0;border-style:solid;border-color:#262d38">
           <div data-id="full__alwaysNote" data-type="frame" style="display:flex;flex:1 1 0%">
-            <p data-id="full__alwaysNoteText" data-type="text" style="font-size:11px;color:#78828f">拒绝只影响这一次；总是放行会把该工具权限改成「放行」</p>
+            <p data-id="full__alwaysNoteText" data-type="text" style="font-size:11px;color:#78828f">「仅本会话允许」可在输入框上方撤销；「总是放行」会写入本机权限</p>
           </div>
-          <div data-id="full__rejectBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border:1px solid #4a2f35;border-radius:9px">
+          <div data-id="full__allowAlwaysBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:32px;padding:0 8px;background-color:transparent;border-radius:9px;border:1px solid transparent">
+            <p data-id="full__allowAlwaysText" data-type="text" style="font-size:12px;font-weight:500;color:#8f9aa9">总是放行</p>
+          </div><div data-id="full__rejectBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;border:1px solid #4a2f35;border-radius:9px">
             <p data-id="full__rejectText" data-type="text" style="font-size:12px;font-weight:600;color:#f2777a">拒绝</p>
           </div>
-          <div data-id="full__allowOnceBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 16px;background-color:#1b212b;border:1px solid #3a424f;border-radius:9px">
-            <p data-id="full__allowOnceText" data-type="text" style="font-size:12px;font-weight:600;color:#e8ecf3">允许一次</p>
+          <div data-id="full__allowSessionBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 14px;background-color:#1a2638;border:1px solid #33507a;border-radius:9px">
+  <p data-id="full__allowSessionText" data-type="text" style="font-size:12px;font-weight:600;color:#a9c8ff">仅本会话允许</p>
+</div><div data-id="full__allowOnceBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border:1px solid #6ea8fe;border-radius:9px">
+            <p data-id="full__allowOnceText" data-type="text" style="font-size:12px;font-weight:700;color:#0b0d12">允许一次</p>
           </div>
-          <div data-id="full__allowAlwaysBtn" data-type="frame" style="display:flex;align-items:center;justify-content:center;height:36px;padding:0 18px;background-color:#6ea8fe;border-radius:9px">
-            <p data-id="full__allowAlwaysText" data-type="text" style="font-size:12px;font-weight:700;color:#0b0d12">总是放行</p>
-          </div>
+          
         </div>
       </div>
     </div>

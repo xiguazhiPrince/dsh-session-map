@@ -72,7 +72,7 @@ export class McpApprovalInteraction implements PendingInteractionBase {
     this.#answer = answer
   }
 
-  /** Grant once, refuse, or persist this tool as 放行. */
+  /** Grant once, refuse, allow for this Session only, or persist this tool as 放行. */
   answer(decision: McpApprovalDecision): Promise<void> {
     return this.#answer(decision)
   }
@@ -128,6 +128,16 @@ export function McpApprovalComposer(props: { readonly matched: McpApprovalIntera
       if (decision === 'always' && typeof window !== 'undefined') {
         window.dispatchEvent(new CustomEvent('dsh-mcp-policy-changed', {
           detail: { server: current.server, tool: current.tool },
+        }))
+      }
+      if (decision === 'session' && typeof window !== 'undefined') {
+        // The composer strip for this Session re-reads its allowances.
+        window.dispatchEvent(new CustomEvent('dsh-mcp-session-allow-changed', {
+          detail: {
+            sessionId: current.sessionId,
+            server: current.server,
+            tool: current.tool,
+          },
         }))
       }
       setConfirming(false)
@@ -264,7 +274,7 @@ export function McpApprovalComposer(props: { readonly matched: McpApprovalIntera
       React.createElement(
         'p',
         { className: 'mcp-appr-desc' },
-        '该工具被设为「问我」。批准只影响这一次调用；选择「总是放行」会把该工具权限改成「放行」，以后不再询问。',
+        '该工具被设为「问我」。批准默认只影响这一次调用；「仅本会话允许」在本会话内不再询问，可在输入框上方撤销；「总是放行」会写入本机工具权限。',
       ),
       current.fields.length === 0
         ? React.createElement('pre', { className: 'mcp-appr-raw' }, current.raw)
@@ -301,7 +311,17 @@ export function McpApprovalComposer(props: { readonly matched: McpApprovalIntera
       React.createElement(
         'div',
         { className: 'mcp-appr-alwaysNote' },
-        '「总是放行」会写入本机工具权限，可随时改回',
+        '「仅本会话允许」可在输入框上方撤销；「总是放行」会写入本机权限',
+      ),
+      React.createElement(
+        'button',
+        {
+          type: 'button',
+          className: 'mcp-appr-btn mcp-appr-btn--quiet',
+          disabled: busy,
+          onClick: () => { setConfirming(true) },
+        },
+        '总是放行',
       ),
       React.createElement(
         'button',
@@ -317,11 +337,11 @@ export function McpApprovalComposer(props: { readonly matched: McpApprovalIntera
         'button',
         {
           type: 'button',
-          className: 'mcp-appr-btn',
+          className: 'mcp-appr-btn mcp-appr-btn--session',
           disabled: busy,
-          onClick: () => { void answer('allow') },
+          onClick: () => { void answer('session') },
         },
-        '允许一次',
+        '仅本会话允许',
       ),
       React.createElement(
         'button',
@@ -329,9 +349,9 @@ export function McpApprovalComposer(props: { readonly matched: McpApprovalIntera
           type: 'button',
           className: 'mcp-appr-btn mcp-appr-btn--primary',
           disabled: busy,
-          onClick: () => { setConfirming(true) },
+          onClick: () => { void answer('allow') },
         },
-        '总是放行',
+        '允许一次',
       ),
     ),
   )
@@ -515,6 +535,10 @@ export const MCP_APPROVAL_CSS = `
 .mcp-appr-btn:focus-visible { outline: 2px solid var(--dsw-alias-state-business-primary); outline-offset: 1px; }
 .mcp-appr-btn--danger { color: var(--dsw-alias-state-error-primary); border-color: color-mix(in srgb, var(--dsw-alias-state-error-primary) 45%, var(--dsw-alias-border-l2)); }
 .mcp-appr-btn--primary { background: var(--dsw-alias-button-info-fill, var(--dsw-alias-state-business-primary)); border-color: transparent; color: var(--dsw-alias-label-on-color, #ffffff); font-weight: 700; }
+.mcp-appr-btn--quiet { padding: 0 8px; border-color: transparent; background: transparent; color: var(--dsw-alias-label-tertiary); font-weight: 500; }
+.mcp-appr-btn--quiet:hover:not(:disabled) { border-color: transparent; background: var(--dsw-alias-interactive-bg-hover, transparent); color: var(--dsw-alias-label-primary); }
+.mcp-appr-btn--session { background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 12%, transparent); border-color: color-mix(in srgb, var(--dsw-alias-state-business-primary) 45%, var(--dsw-alias-border-l2)); color: var(--dsw-alias-state-business-primary); }
+.mcp-appr-btn--session:hover:not(:disabled) { border-color: var(--dsw-alias-state-business-primary); }
 @media (max-width: 720px) {
   .mcp-appr-actions { flex-wrap: wrap; }
   .mcp-appr-alwaysNote { flex-basis: 100%; order: 3; }

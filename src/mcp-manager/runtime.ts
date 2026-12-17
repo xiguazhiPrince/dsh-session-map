@@ -17,6 +17,7 @@ import {
   oauthPollFromEnvelope,
   oauthStartFromEnvelope,
   stateFromEnvelope,
+  sessionAllowedToolsFromEnvelope,
   sessionStateFromEnvelope,
   type McpAdoptEnvelope,
   type McpAdoptResult,
@@ -32,6 +33,8 @@ import {
   type McpOAuthStartResult,
   type McpOkEnvelope,
   type McpServerInput,
+  type McpSessionAllowedTool,
+  type McpSessionAllowedToolsEnvelope,
   type McpSessionState,
   type McpSessionStateEnvelope,
   type McpStateEnvelope,
@@ -94,6 +97,18 @@ export interface McpManagerRuntime {
     hidden: readonly string[],
     signal: AbortSignal,
   ): Promise<McpSessionState>
+  /** Read one Session's temporary tool allowances for the composer strip. */
+  loadSessionAllowedTools(
+    sessionId: string,
+    signal: AbortSignal,
+  ): Promise<readonly McpSessionAllowedTool[]>
+  /** Revoke one temporary allowance; answers the remaining allowances. */
+  revokeSessionAllowedTool(
+    sessionId: string,
+    server: string,
+    tool: string,
+    signal: AbortSignal,
+  ): Promise<readonly McpSessionAllowedTool[]>
   /** Set the profile-wide default for Sessions without their own entry. */
   setSessionDefault(enabled: boolean, signal: AbortSignal): Promise<boolean>
 }
@@ -281,6 +296,23 @@ export function createMcpManagerRuntime(_ctx: Context): McpManagerRuntime {
         signal,
       )
       return sessionStateFromEnvelope(envelopeOf<McpSessionStateEnvelope>(body))
+    },
+    async loadSessionAllowedTools(sessionId, signal) {
+      const query = new URLSearchParams({ sessionId }).toString()
+      const body = await requestHost(
+        `${MCP_MANAGER_ROUTE}/session-allows?${query}`,
+        { method: 'GET' },
+        signal,
+      )
+      return sessionAllowedToolsFromEnvelope(envelopeOf<McpSessionAllowedToolsEnvelope>(body))
+    },
+    async revokeSessionAllowedTool(sessionId, server, tool, signal) {
+      const body = await requestHost(
+        `${MCP_MANAGER_ROUTE}/session-allows/revoke`,
+        { method: 'POST', body: { sessionId, server, tool } },
+        signal,
+      )
+      return sessionAllowedToolsFromEnvelope(envelopeOf<McpSessionAllowedToolsEnvelope>(body))
     },
     async setSessionDefault(enabled, signal) {
       const body = await requestHost(

@@ -24,11 +24,16 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { watch } from 'node:fs'
 import { POLICY_FILE_NAME, readPolicy, permissionOf, updateServerPolicy, type PolicyFile } from './policy'
-import { requestToolApproval } from './approval-broker'
+import { requestToolApproval, settlePendingApprovalsForTool } from './approval-broker'
 import { argumentKeys, createApprovalAudit, type ApprovalAuditSink, type McpApprovalAuditOutcome } from './approval-audit'
 import { notifyMcpToolAllowed } from './approval-notice'
 import type { McpGateHealth, ToolPermission } from './model'
 import { approvalAuditDir, resolveDshHome } from '../dsh-home'
+import {
+  allowToolForSession,
+  isToolAllowedInSession,
+  pruneSessionAllows,
+} from './session-allows'
 import {
   defaultHidesSession,
   hiddenServersOf,
@@ -231,6 +236,11 @@ export function reloadGatePolicy(profileDir: string): Promise<void> {
   loading = (loading ?? Promise.resolve())
     .then(async () => {
       POLICY = await readPolicy(profileDir)
+      // A temporary grant only means something while the tool is still
+      // 「问我」. Reloading the policy is the one moment every source of change
+      // (the MCP page, 总是放行, an external edit, removing a server) passes
+      // through, so stale grants are dropped here instead of reviving later.
+      pruneSessionAllows((server, tool) => permissionOf(POLICY, server, tool) === 'ask')
       for (const apply of GATES) apply()
     })
     .catch(() => undefined)
@@ -566,8 +576,12 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
         if (decision === undefined || decision.permission !== 'ask') return next()
         if (exec.signal?.aborted === true) return { kind: 'cancel' }
 
-        const argKeys = argumentKeys(exec.arguments)
         const sessionId = exec.agent?.id === undefined ? undefined : String(exec.agent.id)
+        // 「仅本会话允许」 answered an earlier card for this exact Session and
+        // tool: skip the card, leaving the profile policy at `ask`.
+        if (isToolAllowedInSession(sessionId, decision.server, decision.tool)) return next()
+
+        const argKeys = argumentKeys(exec.arguments)
         const audit = createApprovalAudit(
           sessionId === undefined ? undefined : { dir: auditDir, sessionId },
           {
@@ -617,6 +631,20 @@ function installGate(ctx: Context, profileDir: string, options: McpGateOptions):
         if (result.kind === 'allow') {
           const failure = auditDecision('allow')
           if (failure !== undefined) return approvalDenial(failure, 'APPROVAL_UNAVAILABLE')
+          return next()
+        }
+
+        if (result.kind === 'session') {
+          // Fail closed like every other grant: a decision that cannot be
+          // recorded must not leave an allowance behind.
+          const failure = auditDecision('session')
+          if (failure !== undefined) return approvalDenial(failure, 'APPROVAL_UNAVAILABLE')
+          if (sessionId !== undefined) {
+            allowToolForSession(sessionId, decision.server, decision.tool)
+            // A parallel call to the same tool may already be waiting on its
+            // own card; the grant covers it too.
+            settlePendingApprovalsForTool(sessionId, decision.server, decision.tool)
+          }
           return next()
         }
 

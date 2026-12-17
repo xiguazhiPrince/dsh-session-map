@@ -33,6 +33,7 @@ export type McpApprovalAuditOutcome =
   | 'allow'
   | 'deny'
   | 'always'
+  | 'session'
   | 'timeout'
   | 'cancel'
   | 'unavailable'

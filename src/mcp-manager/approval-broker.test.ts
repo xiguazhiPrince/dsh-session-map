@@ -12,6 +12,7 @@ import {
   listPendingApprovals,
   noteApprovalClientSeen,
   requestToolApproval,
+  settlePendingApprovalsForTool,
 } from './approval-broker'
 
 afterEach(() => {
@@ -46,6 +47,51 @@ describe('requestToolApproval', () => {
 
     expect(answerPendingApproval(pending!.id, 'allow')).toBe(true)
     await expect(decision).resolves.toEqual({ kind: 'allow' })
+    expect(listPendingApprovals()).toEqual([])
+  })
+
+  it('resolves the session decision and settles matching queued requests only', async () => {
+    const targetOne = ask({
+      sessionId: 'session-1',
+      server: 'srv',
+      tool: 'tool',
+      toolName: 'mcp__srv__tool',
+    })
+    const targetTwo = ask({
+      sessionId: 'session-1',
+      server: 'srv',
+      tool: 'tool',
+      toolName: 'mcp__srv__tool',
+    })
+    const otherTool = ask({
+      sessionId: 'session-1',
+      server: 'srv',
+      tool: 'other',
+      toolName: 'mcp__srv__other',
+    })
+    const otherSession = ask({
+      sessionId: 'session-2',
+      server: 'srv',
+      tool: 'tool',
+      toolName: 'mcp__srv__tool',
+    })
+
+    expect(listPendingApprovals()).toHaveLength(4)
+    expect(settlePendingApprovalsForTool('session-1', 'srv', 'tool')).toBe(2)
+    await expect(targetOne).resolves.toEqual({ kind: 'session' })
+    await expect(targetTwo).resolves.toEqual({ kind: 'session' })
+
+    // Nothing else was touched.
+    expect(listPendingApprovals()).toHaveLength(2)
+    expect(listPendingApprovals('session-1').map(item => item.tool)).toEqual(['other'])
+    expect(listPendingApprovals('session-2').map(item => item.tool)).toEqual(['tool'])
+  })
+
+  it('answers one request with the session decision', async () => {
+    const decision = ask()
+    const [pending] = listPendingApprovals('session-1')
+    expect(answerPendingApproval(pending!.id, 'session')).toBe(true)
+    await expect(decision).resolves.toEqual({ kind: 'session' })
     expect(listPendingApprovals()).toEqual([])
   })
 
