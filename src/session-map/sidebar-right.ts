@@ -29,6 +29,8 @@ export interface SlotRegistrationOptions {
   readonly order?: number
   /** Display text where the owner projects one; a thunk follows the active locale. */
   readonly label?: string | (() => string)
+  /** Locale namespace whose dictionary supplies the entry's `t` prop. */
+  readonly locale?: string
   /** Chain slot precedence; larger wins. */
   readonly priority?: number
   /** Chain slot predicate; return the matched value or null. */

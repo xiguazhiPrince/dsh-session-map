@@ -38,6 +38,7 @@ import { createMcpSessionChip } from '../mcp-manager/session-chip'
 import { createMcpSessionAllowsStrip } from '../mcp-manager/session-allow-strip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installBtw } from '../btw'
+import { installAgentPresetBar } from '../agent-presets'
 import { installModelProvider } from '../model-provider'
 import { createGitWorkspaceRuntime, createGitWorkspaceSettings } from '../git-workspace/client'
 import { installGitRightbarPage, installGitWindowPanel } from '../git-workspace/window'
@@ -150,6 +151,10 @@ export function apply(ctx: Context): void {
   // 输入框底部的供应商文本：在模型按钮左侧单独显示供应商，不改模型按钮
   // 本身，也不覆盖模型标签插槽。
   installModelProvider(ctx)
+
+  // 输入框上方的预设卡片横排：新会话首页平铺全部模式，点一下即选；
+  // 原有的标题下方下拉入口保持原样。
+  installAgentPresetBar(ctx)
 
   // The product has no `styles` service outside the dynamic runtime, so the
   // sheet is a string this effect owns: one element, removed with the fiber.

@@ -6,12 +6,14 @@
 
 ### 新增
 
+- **新会话模式卡片横排**：空白新会话的输入框上方新增一排预设卡片，把可选模式连同各自的一句说明平铺出来，当前模式高亮并带勾选，点一张卡片直接切换；标题下原有的「标准模式」下拉入口保持原样。卡片与输入框等宽，宽屏等分一行，窄屏保持可读宽度并横向滑动；跟随代码工作工具开关隐藏内置 PTC 与极简模式，文案沿用内置 `settings.agentPreset` 词典并保留自定义预设自己的名称与说明。已有对话不显示这排卡片。
 - **审批卡「仅本会话允许」**：MCP 审批卡的动作区改为「总是放行（弱化）/ 拒绝 / 仅本会话允许 / 允许一次」，「允许一次」成为主按钮，「总是放行」退为低调文字按钮并保留二次确认页（确认页保持实际实现的左侧「取消 / 确认并总是放行」）。点「仅本会话允许」后当前调用立即执行，并把 `(sessionId, server, tool)` 记在 Host 进程内存里；本会话内同一工具后续调用不再弹卡，不写 `mcp-tool-policy.json`，不影响其他会话和同服务器的其他工具；隐藏服务器/禁止策略/默认不启用仍优先。
 - **输入框上方「本会话内允许」工具条**：存在会话允许时在输入框上方显示面板，列出每个 `服务器名 · 工具名` 与「撤销」按钮，空列表不占位；面板宽度与输入框对齐，窄屏/触屏可用。
 - **权限规则文档**：新增 [docs/mcp-approval-rules.md](docs/mcp-approval-rules.md)，记录权限判断顺序、`pre-execute` / `guard` 伪代码、四种答复的作用范围、撤销与策略重载清理规则。
 
 ### 内部
 
+- 新增 `src/agent-presets/`：`model.ts`（过滤与展示文案）、`store.ts`（名单控制器与 Host 调用）、`bar.ts`（卡片组件）、`css.ts`、`index.ts`（注册到 `conversation.input.dock`，order 50，locale `settings.agentPreset`），补充 30 个用例。
 - 新增 `src/mcp-manager/session-allows.ts`：进程内按会话保存临时允许、幂等授予/撤销、按 `(server, tool)` 稳定排序；`reloadGatePolicy` 每次重载策略时清理已不再是「问我」的允许。
 - `McpApprovalDecision` 与审批队列新增 `session` 结果；`settlePendingApprovalsForTool` 在授予会话允许时一并结算同会话同工具的已排队请求；审计 outcome 新增 `session`（不新增记录种类，撤销不写审计）。
 - 新增 `GET /plugin-mcp-manager/session-allows` 与 `POST /plugin-mcp-manager/session-allows/revoke`；`/approvals/answer` 接受 `session` 决定。
