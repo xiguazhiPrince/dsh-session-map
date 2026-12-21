@@ -40,6 +40,7 @@ import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installBtw } from '../btw'
 import { installAgentPresetBar } from '../agent-presets'
 import { installModelProvider } from '../model-provider'
+import { installMermaid } from '../mermaid'
 import { createGitWorkspaceRuntime, createGitWorkspaceSettings } from '../git-workspace/client'
 import { installGitRightbarPage, installGitWindowPanel } from '../git-workspace/window'
 import { installQuoteToChat } from '../quote-to-chat'
@@ -155,6 +156,10 @@ export function apply(ctx: Context): void {
   // 输入框上方的预设卡片横排：新会话首页平铺全部模式，点一下即选；
   // 原有的标题下方下拉入口保持原样。
   installAgentPresetBar(ctx)
+
+  // Mermaid 图表预览：聊天回复的 mermaid 围栏与右侧栏 Markdown 文档里的 mermaid
+  // 代码块，都多一个「图表预览 / 查看源码」切换按钮；mermaid 本体按需懒加载。
+  installMermaid(ctx)
 
   // The product has no `styles` service outside the dynamic runtime, so the
   // sheet is a string this effect owns: one element, removed with the fiber.

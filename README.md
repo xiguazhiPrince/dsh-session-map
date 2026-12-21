@@ -1,6 +1,6 @@
 # dsh-session-map
 
-> **会话图谱 · BTW 分叉 · 技能与指令面板 · MCP 管理与按会话开关 · Git 工具窗口 · 用量统计** —— 把 DSH 里的分叉、能力和代码状态收进同一个界面。
+> **会话图谱 · BTW 分叉 · 技能与指令面板 · MCP 管理与按会话开关 · Git 工具窗口 · 用量统计 · Mermaid 图表预览** —— 把 DSH 里的分叉、能力和代码状态收进同一个界面。
 
 DSH 的会话会从某一轮分叉出去，可左侧栏只是一张平铺列表。这个插件把「从哪一句话分出来」画成一张图，也把日常最费手的技能查看、AGENTS.md 管理和 Git 操作搬进同一套界面。
 
@@ -71,6 +71,14 @@ DSH 的会话会从某一轮分叉出去，可左侧栏只是一张平铺列表�
 - 插入块以一行 `---` 收尾：空行 + 分割线 + 空行，光标停在分割线下面隔一行处，接着写自己的问题即可。
 
 > 入口：右侧栏文件预览里拖选文本。规格见 [引用到对话规格](docs/quote-to-chat-spec.md)。
+
+## Mermaid 图表预览
+
+聊天回复和右侧栏 Markdown 文件预览里出现 ` ```mermaid ` 围栏时，代码块旁边会多一个「图表预览」按钮：点一下把源码换成渲染好的图表，按钮变成「查看源码」，再点切回。图表模式下还有 `−` / `100%` / `+` 缩放控件，可在 50%–300% 之间调整大小，点百分比恢复 100%；放大后容器内可滚动查看，容器宽度变化时会重新计算基准宽度。回复还在流式生成时按钮禁用，避免把半截语法当成错误图渲染；非法语法只在图表区域显示 Mermaid 的解析错误，源码随时可以切回。明暗主题切换后图表会按新主题重绘。
+
+- **聊天回复**：通过产品的 `conversation.chat.markdown.fence` 围栏层接入，按语言 `mermaid` 匹配，不改其它语言和 `diff` / `math` 围栏。
+- **Markdown 文档**：右侧栏 Markdown 预览里按源码找出 `mermaid` 围栏，与渲染出来的代码块一一对应，把按钮追加进代码块自己的工具栏；普通代码块不受影响。
+- **按需加载**：mermaid 引擎单独打成 `lib/client.mermaid.js`，第一次点「图表预览」时才加载，主 `lib/client.js` 不包含图表引擎。
 
 ## MCP 管理
 
@@ -147,7 +155,7 @@ dsh plugin --profile web add github:xiguazhiPrince/dsh-session-map
 
 ```sh
 pnpm install
-pnpm build      # 产出 lib/index.js 与 lib/client.js
+pnpm build      # 产出 lib/index.js、lib/client.js 与按需加载的 lib/client.mermaid.js
 pnpm typecheck
 pnpm test
 pnpm audit:mobile   # 可选：无头浏览器按六档宽度量排版（需要本机 Chrome 或 Edge）

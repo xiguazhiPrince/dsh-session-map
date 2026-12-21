@@ -57,4 +57,31 @@ export default (): UserConfig[] => [
       intro: 'var module = { exports: {} }; var exports = module.exports;',
     },
   },
+  {
+    // Mermaid 图表引擎单独成块，第一次点「图表预览」时由模块加载器的
+    // `require.async("./client.mermaid.js")` 取回；主 client.js 不静态引用它。
+    // `codeSplitting: false` 把 mermaid 自己的动态图表分块也收进这一块，避免
+    // 依赖模块加载器继续拆出更多分块。
+    name: `${ID}/mermaid`,
+    entry: { mermaid: 'src/mermaid/lazy.ts' },
+    outDir: 'lib',
+    format: ['cjs'],
+    platform: 'browser',
+    target: 'es2022',
+    clean: false,
+    dts: false,
+    sourcemap: false,
+    minify: true,
+    deps: {
+      neverBundle: ['react', 'react-dom', 'react/jsx-runtime'],
+      alwaysBundle: ['mermaid'],
+    },
+    outputOptions: {
+      codeSplitting: false,
+      entryFileNames: 'client.mermaid.js',
+      banner: `window.__ModuleLoader__.load({ id: ${JSON.stringify(ID)}, chunk: "client.mermaid.js", factory: (require) => {`,
+      footer: 'return module.exports; } });',
+      intro: 'var module = { exports: {} }; var exports = module.exports;',
+    },
+  },
 ]
