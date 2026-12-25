@@ -1,12 +1,13 @@
 /**
  * Browser half: the Session map plugin.
  *
- * Contributes the Session map UI plus eight smaller seats: a composer Git
+ * Contributes the Session map UI plus nine smaller seats: a composer Git
  * branch badge, a composer `BTW` button that forks the running Session at its
  * exact progress into a read-only one (see `../btw`), a Session skills tab, a
  * Session instructions tab, a Conversation → MCP tab, the Settings → Clone from
  * Git page, the Settings → Skills page, and the Settings → Usage statistics page
- * (see `../usage-stats/client`). The map itself is a plain overview as a
+ * (see `../usage-stats/client`), plus the Settings → Notifications page and the
+ * browser completion notifier (see `../notifications`). The map itself is a plain overview as a
  * Conversation tab and as a right-column tab, a turn-tree canvas as a
  * Conversation tab, a right-column tab, and a Session header launcher; the
  * branch reading lives in `conversation.input.left`, the Session skills list is
@@ -37,6 +38,7 @@ import { installMcpApprovalClient } from '../mcp-manager/approval-overlay'
 import { createMcpSessionChip } from '../mcp-manager/session-chip'
 import { createMcpSessionAllowsStrip } from '../mcp-manager/session-allow-strip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
+import { installNotifications } from '../notifications'
 import { installBtw } from '../btw'
 import { installAgentPresetBar } from '../agent-presets'
 import { installModelProvider } from '../model-provider'
@@ -173,6 +175,10 @@ export function apply(ctx: Context): void {
   // Custom approval card for MCP tool calls: a composer takeover that publishes
   // the Host's pending queue as a Session pending interaction.
   installMcpApprovalClient(ctx)
+
+  // 会话完成浏览器通知：监听产品的会话状态表，结束时弹系统/浏览器通知；
+  // 同时在 Settings 增加「通知」页管理开关、授权与测试通知。
+  installNotifications(ctx)
 
   // Per-Session MCP visibility owns its own stylesheet: the chip is portalled
   // away from the composer, so its rules must not be tied to the map's sheet.

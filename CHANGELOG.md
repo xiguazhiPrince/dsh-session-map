@@ -11,9 +11,12 @@
 - **审批卡「仅本会话允许」**：MCP 审批卡的动作区改为「总是放行（弱化）/ 拒绝 / 仅本会话允许 / 允许一次」，「允许一次」成为主按钮，「总是放行」退为低调文字按钮并保留二次确认页（确认页保持实际实现的左侧「取消 / 确认并总是放行」）。点「仅本会话允许」后当前调用立即执行，并把 `(sessionId, server, tool)` 记在 Host 进程内存里；本会话内同一工具后续调用不再弹卡，不写 `mcp-tool-policy.json`，不影响其他会话和同服务器的其他工具；隐藏服务器/禁止策略/默认不启用仍优先。
 - **输入框上方「本会话内允许」工具条**：存在会话允许时在输入框上方显示面板，列出每个 `服务器名 · 工具名` 与「撤销」按钮，空列表不占位；面板宽度与输入框对齐，窄屏/触屏可用。
 - **权限规则文档**：新增 [docs/mcp-approval-rules.md](docs/mcp-approval-rules.md)，记录权限判断顺序、`pre-execute` / `guard` 伪代码、四种答复的作用范围、撤销与策略重载清理规则。
+- **会话完成通知**：Settings →「通知」新增页面，打开「会话执行完成时通知我」后，主会话从运行中变为结束且未被读取时通过浏览器 `Notification` 发一条系统通知；完成显示「任务完成 · 会话标题」，失败显示「执行出错 · 会话标题」，点击通知聚焦窗口并切回该会话。正在前台查看的会话不弹，子代理不单独提醒，初始基线与手动标未读不触发。首次开启时请求浏览器通知权限，开关保存在本机 `localStorage`（默认关闭）；页面显示权限状态、请求失败原因与「发送测试通知」按钮。需要 DSH 页面保持打开，关闭页面后不会再提醒。
 
 ### 内部
 
+- 新增 `src/notifications/`：`model.ts`（完成观察器、等待未读窗口、标题与文案）、`index.ts`（权限汇总/请求、偏好存储、`Notification` 适配与 `installNotifications`）、`settings.ts`、`view.ts`、`css.ts`（Settings →「通知」页）；`src/session-map/index.ts` 调用 `installNotifications(ctx)`。监听产品的 `uiSession.sessionStatus`，不新增 Host 路由、不写会话日志。
+- 新增测试 `src/notifications/model.test.ts`、`index.test.ts`、`view.test.ts`、`settings.test.ts`，共 39 个用例。
 - 新增 `src/mermaid/`：`source.ts`（围栏解析与渲染代码块匹配）、`render.ts`（mermaid 懒加载、串行渲染、按源码与主题缓存、复用缓存时重写根 id）、`fence.ts`（聊天围栏层）、`document.ts`（右侧栏 Markdown 文档工具栏装饰）、`theme.ts`（跟随 `body[data-ds-dark-theme]` 与系统主题）、`zoom.ts`（缩放范围、文档侧缩放控件与基准宽度计算）、`css.ts`、`index.ts`；`tsdown.config.ts` 新增 mermaid 分块构建；补充 23 个用例。
 - 新增 `src/agent-presets/`：`model.ts`（过滤与展示文案）、`store.ts`（名单控制器与 Host 调用）、`bar.ts`（卡片组件）、`css.ts`、`index.ts`（注册到 `conversation.input.dock`，order 50，locale `settings.agentPreset`），补充 30 个用例。
 - 新增 `src/mcp-manager/session-allows.ts`：进程内按会话保存临时允许、幂等授予/撤销、按 `(server, tool)` 稳定排序；`reloadGatePolicy` 每次重载策略时清理已不再是「问我」的允许。
