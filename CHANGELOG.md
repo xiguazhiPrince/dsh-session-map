@@ -6,6 +6,7 @@
 
 ### 新增
 
+- **会话面板「本会话的 MCP」分节**：右上角会话面板（「环境」那张卡）在「环境」下方新增「本会话的 MCP」一节，标题右侧带「共 N 台」只读计数；节内直接内联显示摘要、每台服务器开关、`全部显示` / `全部隐藏` 与「管理 MCP」，沿用面板的折叠与拖动排序，没有 MCP 服务器时不占位。输入框左侧的 `MCP` 胶囊保留为快捷入口，两处共用同一份会话级状态，一边开关另一边立即同步。从分节打开的管理弹窗会拦住指针事件与 Esc，不会把背后的会话面板浮层一起关掉；排版按面板 280 / 300px 宽度收紧。
 - **Mermaid 图表预览**：聊天回复与右侧栏 Markdown 文件预览里的 `mermaid` 围栏新增「图表预览 / 查看源码」切换按钮，点击后把代码块换成渲染好的 SVG 图表；图表模式下提供 `−` / 百分比 / `+` 缩放控件，范围 50%–300%，点百分比恢复 100%，放大后可滚动查看。流式生成期间禁用预览，非法语法只显示解析错误、可随时切回源码，明暗主题切换时重绘。mermaid 引擎单独打成 `lib/client.mermaid.js`，第一次点预览时才通过 `require.async` 加载。
 - **新会话模式卡片横排**：空白新会话的输入框上方新增一排预设卡片，把可选模式连同各自的一句说明平铺出来，当前模式高亮并带勾选，点一张卡片直接切换；标题下原有的「标准模式」下拉入口保持原样。卡片与输入框等宽，宽屏等分一行，窄屏保持可读宽度并横向滑动；跟随代码工作工具开关隐藏内置 PTC 与极简模式，文案沿用内置 `settings.agentPreset` 词典并保留自定义预设自己的名称与说明。已有对话不显示这排卡片。
 - **审批卡「仅本会话允许」**：MCP 审批卡的动作区改为「总是放行（弱化）/ 拒绝 / 仅本会话允许 / 允许一次」，「允许一次」成为主按钮，「总是放行」退为低调文字按钮并保留二次确认页（确认页保持实际实现的左侧「取消 / 确认并总是放行」）。点「仅本会话允许」后当前调用立即执行，并把 `(sessionId, server, tool)` 记在 Host 进程内存里；本会话内同一工具后续调用不再弹卡，不写 `mcp-tool-policy.json`，不影响其他会话和同服务器的其他工具；隐藏服务器/禁止策略/默认不启用仍优先。
@@ -15,6 +16,8 @@
 
 ### 内部
 
+- 新增 `src/mcp-manager/session-store.ts`（按会话分桶的共享状态、竞态防护与 `useMcpSessionSnapshot`）、`src/mcp-manager/session-panel-section.ts`（分节与标题计数，注册到 `conversation.session.panel.section` / `conversation.session.panel.section.actions`，id `mcp-session`，order 20）、`src/mcp-manager/manager-dialog.ts`（共用的管理弹窗与 `trapTabKey`）、`src/mcp-manager/session-glyphs.ts`（共用图标）；`session-chip.ts` 改为订阅共享状态，`session-css.ts` 增加面板内紧凑样式。
+- 新增测试 `src/mcp-manager/session-store.test.ts`、`src/mcp-manager/session-panel-section.test.ts`。
 - 新增 `src/notifications/`：`model.ts`（完成观察器、等待未读窗口、标题与文案）、`index.ts`（权限汇总/请求、偏好存储、`Notification` 适配与 `installNotifications`）、`settings.ts`、`view.ts`、`css.ts`（Settings →「通知」页）；`src/session-map/index.ts` 调用 `installNotifications(ctx)`。监听产品的 `uiSession.sessionStatus`，不新增 Host 路由、不写会话日志。
 - 新增测试 `src/notifications/model.test.ts`、`index.test.ts`、`view.test.ts`、`settings.test.ts`，共 39 个用例。
 - 新增 `src/mermaid/`：`source.ts`（围栏解析与渲染代码块匹配）、`render.ts`（mermaid 懒加载、串行渲染、按源码与主题缓存、复用缓存时重写根 id）、`fence.ts`（聊天围栏层）、`document.ts`（右侧栏 Markdown 文档工具栏装饰）、`theme.ts`（跟随 `body[data-ds-dark-theme]` 与系统主题）、`zoom.ts`（缩放范围、文档侧缩放控件与基准宽度计算）、`css.ts`、`index.ts`；`tsdown.config.ts` 新增 mermaid 分块构建；补充 23 个用例。

@@ -36,6 +36,8 @@ import { createAgentInstructionsRuntime, createAgentInstructionsTab } from '../a
 import { createMcpManagerRuntime, createMcpManagerTab } from '../mcp-manager/client'
 import { installMcpApprovalClient } from '../mcp-manager/approval-overlay'
 import { createMcpSessionChip } from '../mcp-manager/session-chip'
+import { createMcpSessionPanelCount, createMcpSessionPanelSection } from '../mcp-manager/session-panel-section'
+import { createMcpSessionStore } from '../mcp-manager/session-store'
 import { createMcpSessionAllowsStrip } from '../mcp-manager/session-allow-strip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installNotifications } from '../notifications'
@@ -342,12 +344,29 @@ export function apply(ctx: Context): void {
   // The composer chip answers the narrower question the management tab cannot:
   // which MCP servers THIS Session can see, and which ones it should not. It
   // talks to the same same-origin route family, so a composition without that
-  // route simply reports the failure in its panel.
-  const McpSessionChip = createMcpSessionChip(mcpRuntime, { manager: McpManagerTab })
+  // route simply reports the failure in its panel. The chip and the Session
+  // panel's「本会话的 MCP」section share one store, so a toggle in either
+  // seat shows up in the other immediately.
+  const mcpSessionStore = createMcpSessionStore(mcpRuntime)
+  const McpSessionChip = createMcpSessionChip(mcpRuntime, { manager: McpManagerTab, store: mcpSessionStore })
   ctx.effect(() => slots.inject('conversation.input.left', () => slots.register(
     { name: 'conversation.input.left', id: 'session-map-mcp-session', order: 30 },
     McpSessionChip,
   )), 'mcp-session: composer chip')
+
+  // The Session panel's「本会话的 MCP」section: the same list the chip opens,
+  // drawn inline under the Environment section, with the total beside its
+  // title. Nothing renders while this Session has no MCP servers.
+  const McpPanelSection = createMcpSessionPanelSection(mcpSessionStore, { manager: McpManagerTab })
+  const McpPanelCount = createMcpSessionPanelCount(mcpSessionStore)
+  ctx.effect(() => slots.inject('conversation.session.panel.section', () => slots.register(
+    { name: 'conversation.session.panel.section', id: 'mcp-session', order: 20, label: '本会话的 MCP' },
+    McpPanelSection,
+  )), 'mcp-session: session panel section')
+  ctx.effect(() => slots.inject('conversation.session.panel.section.actions', () => slots.register(
+    { name: 'conversation.session.panel.section.actions', key: 'mcp-session' },
+    McpPanelCount,
+  )), 'mcp-session: session panel count')
 
   // Tools allowed「仅本会话允许」are listed above the composer card, with a
   // revoke per row. The slot receives the current Session id, and the strip

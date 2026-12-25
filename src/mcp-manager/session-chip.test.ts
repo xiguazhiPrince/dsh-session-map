@@ -125,6 +125,13 @@ describe('serverMeta', () => {
     expect(serverMeta(server({ name: 'linear', transport: 'http', enabled: false, state: 'off' })))
       .toBe('streamable-http · 在 MCP 页已关闭')
   })
+
+  it('shortens the HTTP transport label for the narrow panel section', () => {
+    expect(serverMeta(server({ name: 'yunxiao', transport: 'http', tools: 72, visibleTools: 72 }), true))
+      .toBe('HTTP · 72 个工具')
+    expect(serverMeta(server({ name: 'dbx', transport: 'stdio', tools: 15, visibleTools: 15, hidden: true }), true))
+      .toBe('stdio · 15 个工具 · 本会话已隐藏')
+  })
 })
 
 describe('bulk helpers', () => {

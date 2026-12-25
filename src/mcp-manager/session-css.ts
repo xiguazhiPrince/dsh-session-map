@@ -103,6 +103,27 @@ export const MCP_SESSION_CSS = `
 .dsm-mcp__managerBody > * { flex: 1 1 auto; min-width: 0; min-height: 0; }
 .dsm-mcp__manageButton { display: inline-flex; align-items: center; gap: 2px; }
 
+/* 会话面板里的「本会话的 MCP」一节：面板最窄 280px，沿用弹层的结构但收紧排版。 */
+.dsm-mcp__psec { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 2px 0 0; color: var(--dsw-alias-label-primary); font-size: 12px; line-height: 1.45; }
+.dsm-mcp__psec * { box-sizing: border-box; }
+.dsm-mcp__psec > .dsm-mcp__summary { padding: 0 6px; font-size: 11.5px; }
+.dsm-mcp__psec .dsm-mcp__list { flex: none; min-height: 0; gap: 0; padding: 0; overflow: visible; }
+.dsm-mcp__psec .dsm-mcp__row { gap: 8px; padding: 3px 6px; border-radius: 6px; }
+.dsm-mcp__psec .dsm-mcp__dot { width: 6px; height: 6px; }
+.dsm-mcp__psec .dsm-mcp__name { font-size: 12px; line-height: 1.35; }
+.dsm-mcp__psec .dsm-mcp__meta { font-size: 11px; line-height: 1.4; }
+.dsm-mcp__psec .dsm-mcp__switch { width: 28px; height: 16px; }
+.dsm-mcp__psec .dsm-mcp__switch::after { left: 2px; top: 2px; width: 12px; height: 12px; }
+.dsm-mcp__psec .dsm-mcp__switch[data-on="true"]::after { left: 14px; }
+.dsm-mcp__psec > .dsm-mcp__notice { margin: 0 6px; padding: 5px 8px; font-size: 11px; line-height: 1.5; }
+.dsm-mcp__psec > .dsm-mcp__hint { padding: 0 6px; font-size: 11px; line-height: 1.55; }
+.dsm-mcp__psec .dsm-mcp__state { gap: 6px; padding: 10px 6px; }
+.dsm-mcp__psec .dsm-mcp__stateTitle { font-size: 12px; }
+.dsm-mcp__psec .dsm-mcp__stateBody { font-size: 11px; }
+.dsm-mcp__psec .dsm-mcp__skeleton { gap: 8px; padding: 4px 6px; }
+.dsm-mcp__psecFoot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 6px 0; border-top: 0.5px solid var(--dsw-alias-border-l2); }
+.dsm-mcp__ptotal { color: var(--dsw-alias-label-tertiary); font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+
 .dsm-mcp__allows { box-sizing: border-box; display: flex; flex-direction: column; width: calc(100% - 32px); max-width: var(--dsh-composer-card-max-width, 912px); margin: 0 auto; overflow: hidden; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg, 12px); background: var(--dsw-alias-bg-layer-1); color: var(--dsw-alias-label-primary); }
 .dsm-mcp__allows * { box-sizing: border-box; }
 .dsm-mcp__allowsHead { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px 14px; background: var(--dsw-alias-bg-layer-2); border-bottom: 0.5px solid var(--dsw-alias-border-l2); }
@@ -136,6 +157,8 @@ export const MCP_SESSION_CSS = `
   .dsm-mcp__row { min-height: 48px; padding: 9px 10px; }
   .dsm-mcp__linkButton { min-height: 36px; padding: 6px 8px; }
   .dsm-mcp__iconButton { width: 32px; height: 32px; }
+  .dsm-mcp__psec .dsm-mcp__row { min-height: 40px; padding: 6px 6px; }
+  .dsm-mcp__psec .dsm-mcp__linkButton { min-height: 32px; padding: 4px 6px; }
   .dsm-mcp__allowsRow { min-height: 44px; }
   .dsm-mcp__allowsRevoke { height: 32px; padding: 0 12px; }
 }

@@ -16,21 +16,19 @@
  */
 import * as React from 'react'
 import { createPortal } from 'react-dom'
-import { errorText } from '../session-map/format'
 import { useCoarsePointer } from '../ui/pointer'
+import { McpManagerDialog, trapTabKey } from './manager-dialog'
+import { caretGlyph, closeGlyph, packageGlyph, refreshGlyph } from './session-glyphs'
+import {
+  createMcpSessionStore,
+  useMcpSessionSnapshot,
+  type McpSessionRuntime,
+  type McpSessionStore,
+  type Phase,
+} from './session-store'
 import type { McpSessionServerView, McpSessionState } from './model'
 
-/** What the chip needs from the Host. */
-export interface McpSessionRuntime {
-  /** Read one Session's MCP visibility. */
-  loadSessionState(sessionId: string, signal: AbortSignal): Promise<McpSessionState>
-  /** Replace one Session's hidden server set. */
-  setSessionHidden(
-    sessionId: string,
-    hidden: readonly string[],
-    signal: AbortSignal,
-  ): Promise<McpSessionState>
-}
+export type { McpSessionRuntime, Phase } from './session-store'
 
 /** The standard props a session-scoped list cell receives. */
 export interface McpSessionChipProps {
@@ -46,10 +44,12 @@ export interface McpSessionChipOptions {
    * another slot, and a dead link is worse than an in-place page.
    */
   readonly manager?: React.ComponentType<{ readonly sessionId: string }>
+  /**
+   * 会话级共享状态。交给会话面板的「本会话的 MCP」分节后，芯片与分节
+   * 共用同一份开关结果；不传时芯片各自建一份。
+   */
+  readonly store?: McpSessionStore | undefined
 }
-
-/** One load's lifecycle. */
-export type Phase = 'loading' | 'ready' | 'error'
 
 /** Fixed geometry for the portalled panel. */
 interface Anchor {
@@ -202,11 +202,12 @@ export function groupServers(servers: readonly McpSessionServerView[]): McpSessi
 /**
  * One row's meta line.
  * @param server - the row.
+ * @param compact - use the short transport label, for the narrow Session panel section.
  */
-export function serverMeta(server: McpSessionServerView): string {
+export function serverMeta(server: McpSessionServerView, compact = false): string {
   const parts: string[] = []
   if (server.transport !== undefined) {
-    parts.push(server.transport === 'stdio' ? 'stdio' : 'streamable-http')
+    parts.push(server.transport === 'stdio' ? 'stdio' : compact ? 'HTTP' : 'streamable-http')
   }
   if (server.message !== '') parts.push(server.message)
   if (!server.enabled) {
@@ -264,34 +265,6 @@ export function panelNotice(input: {
   return undefined
 }
 
-/**
- * Keep Tab inside a modal container; the first and last focusable wrap.
- * @param event - the keydown being handled.
- * @param container - the modal element.
- */
-export function trapTabKey(event: KeyboardEvent, container: HTMLElement | null): void {
-  if (event.key !== 'Tab' || container === null) return
-  const focusables = [...container.querySelectorAll<HTMLElement>(
-    'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
-  )]
-  const first = focusables[0]
-  const last = focusables[focusables.length - 1]
-  if (first === undefined || last === undefined) {
-    event.preventDefault()
-    container.focus()
-    return
-  }
-  if (event.shiftKey) {
-    if (document.activeElement === first || document.activeElement === container) {
-      event.preventDefault()
-      last.focus()
-    }
-  } else if (document.activeElement === last) {
-    event.preventDefault()
-    first.focus()
-  }
-}
-
 /** The summary line under the panel title. */
 export function summaryText(state: McpSessionState): string {
   return `${state.visible} 台可见 · 工具 ${state.tools.visible} 个`
@@ -333,83 +306,6 @@ function anchoredPanelStyle(anchor: Anchor): React.CSSProperties {
   return anchor.sheet
     ? { left: 0, bottom: 0, width: '100%' }
     : { left: anchor.left, bottom: anchor.bottom, width: anchor.width }
-}
-
-/** The package glyph every MCP seat uses. */
-function packageGlyph(className: string): React.ReactElement {
-  return React.createElement(
-    'svg',
-    {
-      className,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 2,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      'aria-hidden': true,
-    },
-    React.createElement('path', { d: 'M11 21.73a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73z' }),
-    React.createElement('path', { d: 'M12 22V12' }),
-    React.createElement('polyline', { points: '3.29 7 12 12 20.71 7' }),
-    React.createElement('path', { d: 'm7.5 4.27 9 5.15' }),
-  )
-}
-
-/** A small chevron. */
-function caretGlyph(className: string, direction: 'down' | 'right'): React.ReactElement {
-  return React.createElement(
-    'svg',
-    {
-      className,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 2.4,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      'aria-hidden': true,
-    },
-    React.createElement('path', { d: direction === 'down' ? 'm6 9 6 6 6-6' : 'm9 6 6 6-6 6' }),
-  )
-}
-
-/** A refresh glyph. */
-function refreshGlyph(className: string): React.ReactElement {
-  return React.createElement(
-    'svg',
-    {
-      className,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 2,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      'aria-hidden': true,
-    },
-    React.createElement('path', { d: 'M3 12a9 9 0 1 0 3-6.7L3 8' }),
-    React.createElement('path', { d: 'M3 3v5h5' }),
-  )
-}
-
-/** A close glyph. */
-function closeGlyph(className: string): React.ReactElement {
-  return React.createElement(
-    'svg',
-    {
-      className,
-      viewBox: '0 0 24 24',
-      fill: 'none',
-      stroke: 'currentColor',
-      strokeWidth: 2,
-      strokeLinecap: 'round',
-      strokeLinejoin: 'round',
-      'aria-hidden': true,
-    },
-    React.createElement('path', { d: 'M18 6 6 18' }),
-    React.createElement('path', { d: 'm6 6 12 12' }),
-  )
 }
 
 /** A pop-out glyph: a frame with an arrow leaving it. */
@@ -461,24 +357,19 @@ export function createMcpSessionChip(
   runtime: McpSessionRuntime,
   options: McpSessionChipOptions = {},
 ): (props: McpSessionChipProps) => React.ReactElement | null {
+  const store = options.store ?? createMcpSessionStore(runtime)
   return function McpSessionChip(props: McpSessionChipProps): React.ReactElement | null {
     const sessionId = props.sessionId
     const Manager = options.manager
     const coarse = useCoarsePointer()
-    const [state, setState] = React.useState<McpSessionState | undefined>(undefined)
-    const [phase, setPhase] = React.useState<Phase>('loading')
-    const [error, setError] = React.useState<string | undefined>(undefined)
+    const { state, phase, error, busy, actionError } = useMcpSessionSnapshot(store, sessionId)
     const [open, setOpen] = React.useState(false)
     const [anchor, setAnchor] = React.useState<Anchor | undefined>(undefined)
-    const [busy, setBusy] = React.useState<string | undefined>(undefined)
-    const [actionError, setActionError] = React.useState<string | undefined>(undefined)
     const [managerOpen, setManagerOpen] = React.useState(false)
     const [float, setFloat] = React.useState<FloatPoint | null>(null)
     const floating = float !== null
     const chipRef = React.useRef<HTMLButtonElement | null>(null)
     const popRef = React.useRef<HTMLDivElement | null>(null)
-    const managerRef = React.useRef<HTMLDivElement | null>(null)
-    const abortRef = React.useRef<AbortController | undefined>(undefined)
     const dragRef = React.useRef<DragState | null>(null)
 
     const close = React.useCallback((restoreFocus = false): void => {
@@ -488,27 +379,8 @@ export function createMcpSessionChip(
       if (restoreFocus) chipRef.current?.focus()
     }, [])
 
-    const load = React.useCallback((signal: AbortSignal): void => {
-      if (sessionId === undefined) return
-      setPhase('loading')
-      runtime.loadSessionState(sessionId, signal).then(
-        next => {
-          setState(next)
-          setPhase('ready')
-          setError(undefined)
-        },
-        (reason: unknown) => {
-          if (signal.aborted) return
-          setPhase('error')
-          setError(errorText(reason))
-        },
-      )
-    }, [runtime, sessionId])
-
     React.useEffect(() => {
       if (sessionId === undefined) {
-        setState(undefined)
-        setPhase('ready')
         setOpen(false)
         return undefined
       }
@@ -518,28 +390,22 @@ export function createMcpSessionChip(
       setAnchor(undefined)
       setFloat(null)
       setManagerOpen(false)
-      const controller = new AbortController()
-      abortRef.current?.abort()
-      abortRef.current = controller
-      load(controller.signal)
-      return () => { controller.abort() }
-    }, [load, sessionId])
+      store.refresh(sessionId)
+      return undefined
+    }, [store, sessionId])
 
     // The manager's「新会话默认启用 MCP」changes what a Session without its own
     // entry means; re-read so the chip and the open panel agree immediately.
     React.useEffect(() => {
       if (sessionId === undefined) return undefined
       const onDefaultChanged = (): void => {
-        const controller = new AbortController()
-        abortRef.current?.abort()
-        abortRef.current = controller
-        load(controller.signal)
+        store.refresh(sessionId)
       }
       window.addEventListener('dsh-mcp-default-changed', onDefaultChanged)
       return () => {
         window.removeEventListener('dsh-mcp-default-changed', onDefaultChanged)
       }
-    }, [load, sessionId])
+    }, [store, sessionId])
 
     React.useEffect(() => {
       if (!open) return undefined
@@ -611,29 +477,9 @@ export function createMcpSessionChip(
       if (open || floating) popRef.current?.focus()
     }, [floating, open])
 
-    React.useEffect(() => {
-      if (!managerOpen) return undefined
-      managerRef.current?.focus()
-      const onKeyDown = (event: KeyboardEvent): void => {
-        if (event.key === 'Escape') {
-          setManagerOpen(false)
-          if (floating) popRef.current?.focus()
-          else chipRef.current?.focus()
-          return
-        }
-        trapTabKey(event, managerRef.current)
-      }
-      document.addEventListener('keydown', onKeyDown, true)
-      return () => document.removeEventListener('keydown', onKeyDown, true)
-    }, [floating, managerOpen])
-
     const openPanel = (): void => {
-      setActionError(undefined)
       setOpen(true)
-      const controller = new AbortController()
-      abortRef.current?.abort()
-      abortRef.current = controller
-      load(controller.signal)
+      if (sessionId !== undefined) store.refresh(sessionId)
     }
 
     /**
@@ -650,16 +496,12 @@ export function createMcpSessionChip(
         left: rect?.left ?? 24,
         top: rect?.top ?? Math.max(8, viewport.height - size.height - 96),
       }
-      setActionError(undefined)
       setOpen(false)
       setAnchor(undefined)
       const position = clampFloatPosition(base, size, viewport)
       setFloat(position)
       storeFloat(position)
-      const controller = new AbortController()
-      abortRef.current?.abort()
-      abortRef.current = controller
-      load(controller.signal)
+      if (sessionId !== undefined) store.refresh(sessionId)
     }
 
     const onDragDown = (event: React.PointerEvent<HTMLDivElement>): void => {
@@ -709,19 +551,7 @@ export function createMcpSessionChip(
 
     const applyHidden = (hidden: readonly string[], key: string): void => {
       if (sessionId === undefined) return
-      setBusy(key)
-      setActionError(undefined)
-      runtime.setSessionHidden(sessionId, hidden, new AbortController().signal).then(
-        next => {
-          setState(next)
-          setPhase('ready')
-          setBusy(undefined)
-        },
-        (reason: unknown) => {
-          setBusy(undefined)
-          setActionError(errorText(reason))
-        },
-      )
+      store.setHidden(sessionId, hidden, key)
     }
 
     const toggle = (server: McpSessionServerView): void => {
@@ -777,49 +607,7 @@ export function createMcpSessionChip(
     // offers no way to select a Conversation view from another slot, so the
     // footer opens it here instead of linking to a tab it cannot reach.
     const managerDialog = managerOpen && Manager !== undefined
-      ? createPortal(
-        React.createElement(
-          React.Fragment,
-          null,
-          React.createElement('div', {
-            className: 'dsm-mcp__managerScrim',
-            onClick: closeManager,
-            'aria-hidden': true,
-          }),
-          React.createElement(
-            'div',
-            {
-              ref: managerRef,
-              className: 'dsm-mcp__manager',
-              role: 'dialog',
-              'aria-modal': 'true',
-              'aria-label': 'MCP 管理',
-              tabIndex: -1,
-            },
-            React.createElement(
-              'div',
-              { className: 'dsm-mcp__managerHead' },
-              React.createElement('span', { className: 'dsm-mcp__managerTitle' }, 'MCP 管理'),
-              React.createElement(
-                'button',
-                {
-                  type: 'button',
-                  className: 'dsm-mcp__iconButton',
-                  'aria-label': '关闭 MCP 管理',
-                  onClick: closeManager,
-                },
-                closeGlyph('dsm-mcp__glyph'),
-              ),
-            ),
-            React.createElement(
-              'div',
-              { className: 'dsm-mcp__managerBody' },
-              React.createElement(Manager, { sessionId }),
-            ),
-          ),
-        ),
-        document.body,
-      )
+      ? React.createElement(McpManagerDialog, { manager: Manager, sessionId, onClose: closeManager })
       : null
 
     if ((!open || anchor === undefined) && float === null) {
@@ -896,10 +684,7 @@ export function createMcpSessionChip(
               type: 'button',
               className: 'dsm-mcp__primary',
               onClick: (): void => {
-                const controller = new AbortController()
-                abortRef.current?.abort()
-                abortRef.current = controller
-                load(controller.signal)
+                store.refresh(sessionId)
               },
             },
             '重试',
@@ -918,7 +703,7 @@ export function createMcpSessionChip(
         )
 
     const canReset = hiddenCount > 0 && busy === undefined
-    const canHideAll = state !== undefined && !everythingHidden(state) && busy === undefined
+    const canHideAll = state !== undefined && state.total > 0 && !everythingHidden(state) && busy === undefined
 
     const panel = React.createElement(
       'div',
@@ -984,10 +769,7 @@ export function createMcpSessionChip(
                 'aria-label': '刷新 MCP 列表',
                 title: '刷新',
                 onClick: (): void => {
-                  const controller = new AbortController()
-                  abortRef.current?.abort()
-                  abortRef.current = controller
-                  load(controller.signal)
+                  store.refresh(sessionId)
                 },
               },
               refreshGlyph('dsm-mcp__glyph'),
