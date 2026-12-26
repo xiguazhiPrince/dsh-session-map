@@ -6,6 +6,7 @@
 
 ### 新增
 
+- **新会话模型卡片常驻平铺**：空白新会话首页在模式预设卡片的正下方直接显示全部模型卡片，不需要点击模型按钮。每张卡片列出该模型自己的推理等级，点一个等级就同时选定模型与等级；模型名称完整显示并保留小标记（如 `1214`），没有推理元数据的模型显示「无推理等级」并把整张卡片作为选项。多提供商时标出提供商名称；卡片使用更紧凑的尺寸，网格随可用宽度在一到五列之间变化，手机上按宽度排成一到两列。支持方向键、`Home` / `End` 与 `Tab` 进入当前选项，保存期间保留焦点并拒绝重复激活；深色与浅色主题都使用界面主题色。模型卡片下方直接平铺「关闭」「开启」两个团队协作按钮，当前状态高亮，已经记录模型请求后关闭会先确认。输入框原有的模型按钮、弹出菜单、`/model` 命令和菜单里的「智能体团队协作」设置保持原样，并与常驻控件共享同一份状态。
 - **会话面板「本会话的 MCP」分节**：右上角会话面板（「环境」那张卡）在「环境」下方新增「本会话的 MCP」一节，标题右侧带「共 N 台」只读计数；节内直接内联显示摘要、每台服务器开关、`全部显示` / `全部隐藏` 与「管理 MCP」，沿用面板的折叠与拖动排序，没有 MCP 服务器时不占位。输入框左侧的 `MCP` 胶囊保留为快捷入口，两处共用同一份会话级状态，一边开关另一边立即同步。从分节打开的管理弹窗会拦住指针事件与 Esc，不会把背后的会话面板浮层一起关掉；排版按面板 280 / 300px 宽度收紧。
 - **Mermaid 图表预览**：聊天回复与右侧栏 Markdown 文件预览里的 `mermaid` 围栏新增「图表预览 / 查看源码」切换按钮，点击后把代码块换成渲染好的 SVG 图表；图表模式下提供 `−` / 百分比 / `+` 缩放控件，范围 50%–300%，点百分比恢复 100%，放大后可滚动查看。流式生成期间禁用预览，非法语法只显示解析错误、可随时切回源码，明暗主题切换时重绘。mermaid 引擎单独打成 `lib/client.mermaid.js`，第一次点预览时才通过 `require.async` 加载。
 - **新会话模式卡片横排**：空白新会话的输入框上方新增一排预设卡片，把可选模式连同各自的一句说明平铺出来，当前模式高亮并带勾选，点一张卡片直接切换；标题下原有的「标准模式」下拉入口保持原样。卡片与输入框等宽，宽屏等分一行，窄屏保持可读宽度并横向滑动；跟随代码工作工具开关隐藏内置 PTC 与极简模式，文案沿用内置 `settings.agentPreset` 词典并保留自定义预设自己的名称与说明。已有对话不显示这排卡片。
@@ -16,6 +17,8 @@
 
 ### 内部
 
+- 新增 `src/model-cards/`：`model.ts`（目录视图与推理等级）、`panel.ts`（模型卡片与等级选项）、`dock.ts`（常驻网格及共享目录提交）、`team.ts`（直接显示的团队按钮、关闭确认和远端保存）、`css.ts`、`icons.ts`、`types.ts`、`index.ts`。注册到 `conversation.input.dock` 的 `session-map-model-cards` 条目（order 60），排在模式预设卡片（order 50）之后；只在空白新会话显示，读取共享的 `ctx.modelDirectories` 与 `remote.agentTeams`，不覆盖 `conversation.input.model` 或产品原有菜单。
+- 新增 `src/model-cards/` 的 22 个测试：模型顺序、不同模型的等级集合、`off` 隐藏规则、默认等级、无推理等级模型、错误文案、卡片按下状态、仅在空白新会话显示、团队按钮直接显示与子代理隐藏、关闭确认判定和确认框内容。
 - 新增 `src/mcp-manager/session-store.ts`（按会话分桶的共享状态、竞态防护与 `useMcpSessionSnapshot`）、`src/mcp-manager/session-panel-section.ts`（分节与标题计数，注册到 `conversation.session.panel.section` / `conversation.session.panel.section.actions`，id `mcp-session`，order 20）、`src/mcp-manager/manager-dialog.ts`（共用的管理弹窗与 `trapTabKey`）、`src/mcp-manager/session-glyphs.ts`（共用图标）；`session-chip.ts` 改为订阅共享状态，`session-css.ts` 增加面板内紧凑样式。
 - 新增测试 `src/mcp-manager/session-store.test.ts`、`src/mcp-manager/session-panel-section.test.ts`。
 - 新增 `src/notifications/`：`model.ts`（完成观察器、等待未读窗口、标题与文案）、`index.ts`（权限汇总/请求、偏好存储、`Notification` 适配与 `installNotifications`）、`settings.ts`、`view.ts`、`css.ts`（Settings →「通知」页）；`src/session-map/index.ts` 调用 `installNotifications(ctx)`。监听产品的 `uiSession.sessionStatus`，不新增 Host 路由、不写会话日志。

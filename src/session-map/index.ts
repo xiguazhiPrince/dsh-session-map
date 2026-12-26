@@ -44,6 +44,7 @@ import { installNotifications } from '../notifications'
 import { installBtw } from '../btw'
 import { installAgentPresetBar } from '../agent-presets'
 import { installModelProvider } from '../model-provider'
+import { installModelCards } from '../model-cards'
 import { installMermaid } from '../mermaid'
 import { createGitWorkspaceRuntime, createGitWorkspaceSettings } from '../git-workspace/client'
 import { installGitRightbarPage, installGitWindowPanel } from '../git-workspace/window'
@@ -156,6 +157,10 @@ export function apply(ctx: Context): void {
   // 输入框底部的供应商文本：在模型按钮左侧单独显示供应商，不改模型按钮
   // 本身，也不覆盖模型标签插槽。
   installModelProvider(ctx)
+
+  // 新会话首页：在模式预设卡片下方常驻平铺全部模型卡片与各自的推理等级；
+  // 输入框原本的模型按钮、菜单和团队设置保持原样。
+  installModelCards(ctx)
 
   // 输入框上方的预设卡片横排：新会话首页平铺全部模式，点一下即选；
   // 原有的标题下方下拉入口保持原样。
