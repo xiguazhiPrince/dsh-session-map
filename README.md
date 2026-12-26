@@ -165,7 +165,7 @@ dsh plugin --profile web add github:xiguazhiPrince/dsh-session-map
 
 装完**重启该 profile 的进程并刷新页面**，插件才会加载（profile 的 bundle 列表在启动时读取）。profile 名要已经存在于 `$DSH_HOME/profiles` 下；想新建可以先用模板派生：`dsh myweb --from-default-profile web`。
 
-> **版本提醒**：npm 上最新是 **0.13.0**——手机与触屏适配、MCP 自定义审批与工具权限、Conversation → MCP 管理、用量统计、引用文件预览选中文本、Git 工具窗口、技能页、指令页与 BTW 都已上架。GitHub main 可能比 npm 领先若干提交，想第一时间试新功能再从 GitHub 装。
+> **版本提醒**：npm 上最新是 **0.15.0**——包含新会话的模型卡片与团队协作开关、会话面板的 MCP 管理、Mermaid 图表预览、模式预设卡片、完成通知，以及手机与触屏适配、MCP 自定义审批与工具权限、用量统计、引用文件预览选中文本、Git 工具窗口、技能页、指令页与 BTW。GitHub main 可能比 npm 领先若干提交，想第一时间试新功能再从 GitHub 装。
 
 ## 手机与触屏
 
