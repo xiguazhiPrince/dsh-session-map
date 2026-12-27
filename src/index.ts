@@ -20,6 +20,9 @@
  * - Settings → Usage statistics: one read-only route that folds every Session
  *   log under `$DSH_HOME/sessions` into daily usage, scanning in the
  *   background and caching each log's fold so later reads are incremental.
+ * - Standard-mode subagent_fork: the Host watcher keeps the in-memory
+ *   `preset-standard` declaration's `tool-subagent-fork` model-selectable, so
+ *   the built-in default Subagent model applies to forked children too.
  * - Conversation → Session map: one read-only route over the Session headers,
  *   answering each listed Session's creation time so the canvas can tell a fork
  *   source from its children, plus the fork ledger routes the browser half
@@ -30,6 +33,9 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { installAgentInstructionsHost } from './agent-instructions/host'
+import { installForkDefaultModelHost } from './fork-default-model/route'
+import { ForkModelStore, forkDefaultModelPath } from './fork-default-model/settings'
+import { installForkDefaultModel } from './fork-default-model/index'
 import { installGitWorkspaceHost } from './git-workspace/host'
 import { installMcpToolGate } from './mcp-manager/gate'
 import { resolveProfileDir } from './mcp-manager/host'
@@ -42,15 +48,33 @@ import { installUsageStatsHost } from './usage-stats/host'
 
 /** Host plugin body: expose the settings and instruction routes. */
 export function apply(ctx: Context): void {
+  const profileDir = resolveProfileDir()
+
+  // The independent fork model mirrors one profile-local JSON file. The same
+  // mirror feeds the Loader interception and the Settings → Subagent fork page.
+  const forkModelStore = new ForkModelStore(forkDefaultModelPath(profileDir))
+  forkModelStore.loadSync()
+  if (forkModelStore.lastError() !== null) {
+    ctx.logger('fork-default-model').warn('could not read fork-default-model.json', forkModelStore.lastError())
+  }
+  ctx.effect(
+    () => forkModelStore.watch((error) => { ctx.logger('fork-default-model').warn('fork-default-model.json watcher failed', error) }),
+    'fork-default-model: settings file watcher',
+  )
+
+  // Watches the Loader's standard-mode declaration; it only changes the
+  // in-memory fork tool flag and restores it when this plugin is disposed.
+  installForkDefaultModel(ctx, forkModelStore)
+
   // The Session-scoped hidden set is read synchronously by the gate, so load it
   // (and watch the file) before the gate installs. Without a watcher the mirror
   // still follows every edit made in the UI.
-  installSessionVisibility(ctx, resolveProfileDir())
+  installSessionVisibility(ctx, profileDir)
 
   // The MCP tool gate is independent of the web server: it exists wherever
   // agents run, so a headless composition still enforces the policy the
   // browser would have written.
-  installMcpToolGate(ctx, resolveProfileDir())
+  installMcpToolGate(ctx, profileDir)
 
   ctx.inject(['webServer', 'subprocess', 'workspaceRegistry'], (scope) => {
     installGitWorkspaceHost(scope)
@@ -61,6 +85,7 @@ export function apply(ctx: Context): void {
   // optional capabilities resolved on each request, so this registration stays
   // valid in a composition that mounts none.
   ctx.inject(['webServer'], (scope) => {
+    installForkDefaultModelHost(scope, forkModelStore)
     installSkillCatalogHost(scope)
     installAgentInstructionsHost(scope)
     installSessionLineageHost(scope)

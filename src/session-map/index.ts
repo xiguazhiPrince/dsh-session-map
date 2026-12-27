@@ -41,6 +41,7 @@ import { createMcpSessionStore } from '../mcp-manager/session-store'
 import { createMcpSessionAllowsStrip } from '../mcp-manager/session-allow-strip'
 import { MCP_SESSION_CSS } from '../mcp-manager/session-css'
 import { installNotifications } from '../notifications'
+import { installForkDefaultModelSettings } from '../fork-default-model/client'
 import { installBtw } from '../btw'
 import { installAgentPresetBar } from '../agent-presets'
 import { installModelProvider } from '../model-provider'
@@ -186,6 +187,10 @@ export function apply(ctx: Context): void {
   // 会话完成浏览器通知：监听产品的会话状态表，结束时弹系统/浏览器通知；
   // 同时在 Settings 增加「通知」页管理开关、授权与测试通知。
   installNotifications(ctx)
+
+  // Settings →「子智能体分叉」：为 subagent_fork 单独指定默认模型；由 Host
+  // 把独立设置应用到标准模式的工具配置，未指定时继续跟随内置默认模型。
+  installForkDefaultModelSettings(ctx)
 
   // Per-Session MCP visibility owns its own stylesheet: the chip is portalled
   // away from the composer, so its rules must not be tied to the map's sheet.
