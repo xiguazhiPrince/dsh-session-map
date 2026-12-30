@@ -25,6 +25,10 @@ import {
 import { GIT_WORKSPACE_ROUTE } from './route'
 import { readJsonBody, sendJson, type RouteRequest, type RouteResponse } from './host-http'
 import type { SubprocessHandle, SubprocessService } from './host-process'
+import {
+  workspaceMainDirectory,
+  type WorkspaceEnvironments,
+} from '../workspace-directory'
 
 /** One clone may run at a time; the page disables its button, but curls exist. */
 const CLONE_TIMEOUT_MS = 15 * 60 * 1000
@@ -35,18 +39,19 @@ const MAX_OUTPUT_BYTES = 256 * 1024
 /** Grace period handed to the subprocess provider on termination. */
 const GRACE_MS = 5_000
 
-/** Host names that only ever identify this machine. */
+/** One durable Workspace entity, as far as the clone page reads it. */
 export interface WorkspaceEntity {
   readonly id: unknown
-  readonly path: string
+  readonly defaultEnvironmentId: string
   readonly title: string
 }
 
 /** The durable Workspace registry this handler writes to. */
 export interface WorkspaceRegistryService {
-  list(): readonly { readonly path: string }[]
+  list(): readonly WorkspaceEntity[]
   get(id: string): WorkspaceEntity | undefined
   create(path: string, title?: string): Promise<WorkspaceEntity>
+  readonly environments: WorkspaceEnvironments
 }
 
 /** The deployment fallback directory the page pre-fills. */
@@ -156,7 +161,8 @@ export function createCloneHandler(deps: CloneHandlerDeps): CloneRouteHandler {
     // Propose the projects root that already holds the newest Workspace; the
     // deployment fallback (often the home directory) only fills the gap.
     const newestWorkspace = workspaces.list()[0]
-    const workspaceParent = newestWorkspace === undefined ? undefined : parentDirectoryOf(newestWorkspace.path)
+    const newestDirectory = workspaceMainDirectory(workspaces, newestWorkspace)
+    const workspaceParent = newestDirectory === undefined ? undefined : parentDirectoryOf(newestDirectory)
     const defaultParentDir = workspaceParent
       ?? (typeof workingDirectory?.defaultDirectory === 'string' ? workingDirectory.defaultDirectory : null)
     return { ok: true, git, defaultParentDir }
@@ -265,13 +271,14 @@ export function createCloneHandler(deps: CloneHandlerDeps): CloneRouteHandler {
       if (outcome.exitCode === 0) {
         try {
           const workspace = await workspaces.create(targetPath)
+          const workspacePath = workspaceMainDirectory(workspaces, workspace) ?? targetPath
           return {
             status: 200,
             body: {
               ok: true,
               repoName,
               targetPath,
-              workspace: { id: String(workspace.id), path: workspace.path, title: workspace.title },
+              workspace: { id: String(workspace.id), path: workspacePath, title: workspace.title },
             },
           }
         } catch (error) {

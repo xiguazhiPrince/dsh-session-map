@@ -29,6 +29,11 @@ export const RIGHTBAR_CSS = `
   color: var(--dsw-alias-label-secondary);
   white-space: nowrap;
 }
+.dgw-rb__chip--worktree {
+  background: transparent;
+  border: 1px solid var(--dsw-alias-brand-primary);
+  color: var(--dsw-alias-brand-primary);
+}
 .dgw-rb__repo {
   min-width: 0;
   max-width: 180px;

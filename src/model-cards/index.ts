@@ -90,7 +90,7 @@ export function installModelCards(ctx: Context): void {
     const directoryService = directories
     const locale = lookup<LocaleFace>(scope, 'locale')
     const sessions = lookup<SessionsSelectionFace>(scope, 'sessions')
-    const agentTeams = lookup<AgentTeamsRemoteFace>(scope, 'remote.agentTeams')
+    const agentTeams = lookup<AgentTeamsRemoteFace>(scope, 'remote:agentTeams')
     const resolveText: ResolveBadgeText = text => locale?.resolveText !== undefined
       ? locale.resolveText(text)
       : resolveBadgeTextOf(text, currentLocaleOf(locale))

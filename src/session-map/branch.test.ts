@@ -9,15 +9,18 @@ import * as React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
 import {
+  branchBadgeElement,
   branchBadgeView,
   createGitBranchBadge,
   parseGitdir,
   parseHead,
   readGitBranch,
   resolveGitPath,
+  resolveSessionPath,
   type RemoteFailure,
   type WorkspaceFilesRemote,
   type WorkspaceFileText,
+  type WorkspaceLocation,
 } from './branch'
 
 /** One successful page of text. */
@@ -33,8 +36,8 @@ function filesWith(
   table: Readonly<Record<string, WorkspaceFileText | RemoteFailure>>,
 ): WorkspaceFilesRemote {
   return {
-    async read(_sessionId, path) {
-      const entry = table[path]
+    async read(_sessionId, location) {
+      const entry = table[location.path]
       if (entry === undefined) return { ok: false, error: NOT_FOUND }
       if ('text' in entry) return { ok: true, value: entry }
       return { ok: false, error: entry }
@@ -46,8 +49,11 @@ function filesWith(
 }
 
 /** Read one branch with a live signal. */
-async function read(table: Readonly<Record<string, WorkspaceFileText | RemoteFailure>>) {
-  return readGitBranch(filesWith(table), 'session', new AbortController().signal)
+async function read(
+  table: Readonly<Record<string, WorkspaceFileText | RemoteFailure>>,
+  directory = '/repo',
+) {
+  return readGitBranch(filesWith(table), 'session', directory, undefined, new AbortController().signal)
 }
 
 describe('parseHead', () => {
@@ -101,22 +107,27 @@ describe('resolveGitPath', () => {
 describe('readGitBranch', () => {
   it('reads a normal repository branch and watches its HEAD', async () => {
     const state = await read({
-      '.git/HEAD': file('/repo/.git/HEAD', 'ref: refs/heads/master\n'),
+      '/repo/.git/HEAD': file('/repo/.git/HEAD', 'ref: refs/heads/master\n'),
     })
     expect(state).toEqual({
       status: 'branch',
       branch: 'master',
       detached: false,
       headPath: '/repo/.git/HEAD',
+      isWorktree: false,
     })
   })
 
   it('follows a linked worktree .git file to its own HEAD', async () => {
     const state = await read({
-      '.git': file('/repo/.git', 'gitdir: /repo/.git/worktrees/wt\n'),
+      '/repo/.git': file('/repo/.git', 'gitdir: /repo/.git/worktrees/wt\n'),
       '/repo/.git/worktrees/wt/HEAD': file(
         '/repo/.git/worktrees/wt/HEAD',
         'ref: refs/heads/worktree-branch\n',
+      ),
+      '/repo/.git/worktrees/wt/commondir': file(
+        '/repo/.git/worktrees/wt/commondir',
+        '../..\n',
       ),
     })
     expect(state).toEqual({
@@ -124,57 +135,112 @@ describe('readGitBranch', () => {
       branch: 'worktree-branch',
       detached: false,
       headPath: '/repo/.git/worktrees/wt/HEAD',
+      isWorktree: true,
     })
   })
 
   it('resolves a submodule checkout written with a relative gitdir', async () => {
     const state = await read({
-      '.git': file('/repo/sub/.git', 'gitdir: ../.git/modules/sub\n'),
+      '/repo/sub/.git': file('/repo/sub/.git', 'gitdir: ../.git/modules/sub\n'),
       '/repo/.git/modules/sub/HEAD': file(
         '/repo/.git/modules/sub/HEAD',
         'ref: refs/heads/sub\n',
       ),
-    })
+    }, '/repo/sub')
     expect(state.status).toBe('branch')
     if (state.status === 'branch') expect(state.branch).toBe('sub')
+    if (state.status === 'branch') expect(state.isWorktree).toBe(false)
   })
 
   it('reports a folder without a repository and watches for .git creation', async () => {
-    expect(await read({})).toEqual({ status: 'none', watchPath: '.git' })
+    expect(await read({})).toEqual({ status: 'none', watchPath: '/repo/.git' })
   })
 
   it('reports a detached HEAD by its short commit', async () => {
     const state = await read({
-      '.git/HEAD': file('/repo/.git/HEAD', '0123456789abcdef0123456789abcdef01234567\n'),
+      '/repo/.git/HEAD': file('/repo/.git/HEAD', '0123456789abcdef0123456789abcdef01234567\n'),
     })
     expect(state).toEqual({
       status: 'branch',
       branch: '0123456',
       detached: true,
       headPath: '/repo/.git/HEAD',
+      isWorktree: false,
     })
   })
 
   it('keeps a real read failure distinct from an absent repository', async () => {
     const state = await read({
-      '.git/HEAD': { code: 'gateway/internal', message: 'permission denied' },
+      '/repo/.git/HEAD': { code: 'gateway/internal', message: 'permission denied' },
     })
     expect(state).toEqual({ status: 'error', message: 'permission denied' })
+  })
+
+  it('carries absolute paths and the execution host to the Remote', async () => {
+    const calls: WorkspaceLocation[] = []
+    const files: WorkspaceFilesRemote = {
+      async read(_sessionId, location) {
+        calls.push(location)
+        return { ok: false, error: { code: 'workspace-file/not-found' } }
+      },
+      changes() {
+        throw new Error('the read never reached the watch')
+      },
+    }
+    const state = await readGitBranch(
+      files,
+      'session',
+      'C:\\repo',
+      'host-1',
+      new AbortController().signal,
+    )
+    expect(calls.map(call => call.path)).toEqual(['C:\\repo\\.git/HEAD', 'C:\\repo\\.git'])
+    expect(calls.every(call => call.hostId === 'host-1')).toBe(true)
+    expect(state).toEqual({ status: 'none', watchPath: 'C:\\repo\\.git' })
+  })
+})
+
+describe('resolveSessionPath', () => {
+  it('joins a relative path to the Session directory in its separator style', () => {
+    expect(resolveSessionPath('/repo', '.git/HEAD')).toBe('/repo/.git/HEAD')
+    expect(resolveSessionPath('/repo/', '.git')).toBe('/repo/.git')
+    expect(resolveSessionPath('C:\\repo', '.git')).toBe('C:\\repo\\.git')
+  })
+
+  it('keeps an already absolute path and cannot join without a directory', () => {
+    expect(resolveSessionPath('/repo', '/other/.git')).toBe('/other/.git')
+    expect(resolveSessionPath(undefined, '.git')).toBe('.git')
   })
 })
 
 describe('branchBadgeView', () => {
   it('renders the branch, the detached hash, and the tooltip', () => {
     expect(branchBadgeView({
-      status: 'branch', branch: 'feature/x', detached: false, headPath: '/repo/.git/HEAD',
+      status: 'branch', branch: 'feature/x', detached: false, headPath: '/repo/.git/HEAD', isWorktree: false,
     })).toEqual({
       text: 'feature/x',
       title: '当前 Git 分支：feature/x',
       className: 'dsm-git',
+      worktree: false,
     })
     expect(branchBadgeView({
-      status: 'branch', branch: '0123456', detached: true, headPath: '/repo/.git/HEAD',
+      status: 'branch', branch: '0123456', detached: true, headPath: '/repo/.git/HEAD', isWorktree: false,
     }).title).toBe('分离 HEAD：0123456')
+  })
+
+  it('marks a linked worktree in the title and view', () => {
+    expect(branchBadgeView({
+      status: 'branch',
+      branch: 'feature/x',
+      detached: false,
+      headPath: '/repo/.git/worktrees/wt/HEAD',
+      isWorktree: true,
+    })).toEqual({
+      text: 'feature/x',
+      title: '当前 Git 分支（工作树）：feature/x',
+      className: 'dsm-git',
+      worktree: true,
+    })
   })
 
   it('names the absent repository and the failed read without pretending either is a branch', () => {
@@ -188,6 +254,20 @@ describe('branchBadgeView', () => {
 })
 
 describe('GitBranchBadge', () => {
+  it('renders the worktree tag next to the branch name', () => {
+    const html = renderToStaticMarkup(branchBadgeElement(branchBadgeView({
+      status: 'branch',
+      branch: 'feature/x',
+      detached: false,
+      headPath: '/repo/.git/worktrees/wt/HEAD',
+      isWorktree: true,
+    })))
+    expect(html).toContain('feature/x')
+    expect(html).toContain('class="dsm-git__tag"')
+    expect(html).toContain('工作树')
+    expect(html).toContain('title="当前 Git 分支（工作树）：feature/x"')
+  })
+
   it('renders the loading badge into the composer row', () => {
     const Badge = createGitBranchBadge({ workspaceFiles: filesWith({}) })
     const html = renderToStaticMarkup(React.createElement(Badge, { sessionId: 'session' }))

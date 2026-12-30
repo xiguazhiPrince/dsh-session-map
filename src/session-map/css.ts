@@ -102,6 +102,16 @@ export const CSS = `
   color: var(--dsw-alias-label-primary);
   font-weight: 500;
 }
+.dsm-git__tag {
+  flex: 0 0 auto;
+  padding: 1px 5px;
+  border: 1px solid var(--dsw-alias-brand-primary);
+  border-radius: 999px;
+  color: var(--dsw-alias-brand-primary);
+  font-size: 10px;
+  line-height: 14px;
+  font-weight: 500;
+}
 .dsm-git--muted .dsm-git__name {
   color: var(--dsw-alias-label-secondary);
   font-weight: 400;

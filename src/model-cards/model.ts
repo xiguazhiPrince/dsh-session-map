@@ -101,8 +101,8 @@ export function currentLocaleOf(service: unknown): string {
   try {
     const snapshot = typeof candidate.getLocale === 'function' ? candidate.getLocale() : candidate.getSnapshot?.()
     if (snapshot !== null && typeof snapshot === 'object') {
-      const value = snapshot as { locale?: unknown; language?: unknown; id?: unknown }
-      const selected = value.locale ?? value.language ?? value.id
+      const value = snapshot as { locale?: unknown; language?: unknown; id?: unknown; active?: unknown }
+      const selected = value.locale ?? value.language ?? value.id ?? value.active
       if (typeof selected === 'string' && selected !== '') return selected
     }
   } catch {

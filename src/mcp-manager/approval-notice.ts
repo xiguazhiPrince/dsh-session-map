@@ -10,7 +10,7 @@
 import { randomUUID } from 'node:crypto'
 import type { ContextFormed, UserMessage } from '@deepseek-ai/dsh-llm'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     'mcp-approval': { kind: 'mcp-approval' } & ContextFormed
   }

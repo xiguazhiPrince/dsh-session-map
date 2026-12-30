@@ -50,6 +50,18 @@ export const CSS = `
   color: var(--dsw-alias-label-primary);
   font-size: 12px;
 }
+.dgw-wtBadge {
+  flex: 0 0 auto;
+  font-size: 11px;
+  line-height: 16px;
+  padding: 1px 8px;
+  border: 1px solid var(--dsw-alias-brand-primary);
+  border-radius: 999px;
+  color: var(--dsw-alias-brand-primary);
+  background: transparent;
+  white-space: nowrap;
+}
+.dgw[data-compact='true'] .dgw-wtBadge { padding: 0 6px; font-size: 10px; }
 .dgw-spacer { flex: 1 1 auto; }
 .dgw-iconBtn {
   display: inline-flex;

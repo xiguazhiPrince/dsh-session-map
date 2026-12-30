@@ -11,7 +11,7 @@
  * @module dsh-session-map/git-workspace/window/rightbar/page
  */
 import * as React from 'react'
-import type { GitWindowApi } from '../runtime'
+import { scopeGitRuntimeToSession, type GitWindowApi } from '../runtime'
 import type { WorkspaceItemLike, WorkspaceSnapshotLike } from '../shell'
 import { GitRightbarLayout } from './layout'
 import { useGitRightbarModel } from './model'
@@ -94,6 +94,10 @@ export function createGitRightbarPage(
     const { ref, size } = useElementSize()
     const items = props.useWorkspaces(state => state.items)
     const resolved = resolveWorkspace(items, props.sessionId)
+    const scopedRuntime = React.useMemo(
+      () => scopeGitRuntimeToSession(runtime, props.sessionId),
+      [runtime, props.sessionId],
+    )
 
     // The tab hook is injected only when the right column hosts this body; the
     // read happens during render (hooks cannot be called from an event
@@ -117,7 +121,7 @@ export function createGitRightbarPage(
     }, [props.sessionId])
 
     const model = useGitRightbarModel({
-      runtime,
+      runtime: scopedRuntime,
       workspaceId: resolved.workspaceId,
       width: size.width,
       prefs,

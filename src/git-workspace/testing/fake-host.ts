@@ -13,7 +13,7 @@ import type { FakeSubprocess } from './fake-subprocess'
 export interface FakeRoute {
   readonly kind: 'exact' | 'prefix'
   readonly path: string
-  readonly handler: (request: unknown, response: unknown) => void | Promise<void>
+  readonly handler: (request: unknown, response: unknown, peer?: unknown) => void | Promise<void>
 }
 
 /** The web-server face the Host reads. */
@@ -46,19 +46,33 @@ export class FakeWebServer {
   }
 }
 
-/** One fake Workspace entity. */
+/** One fake Workspace entity in the DSH 0.4 shape: it names an environment, not a path. */
 export interface FakeWorkspace {
   readonly id: string
-  readonly path: string
+  readonly defaultEnvironmentId: string
   readonly title: string
 }
 
 /** The durable Workspace registry face the Host reads. */
 export class FakeWorkspaceRegistry {
   private readonly rows: FakeWorkspace[]
+  private readonly directories = new Map<string, string>()
 
-  constructor(rows: readonly FakeWorkspace[]) {
-    this.rows = [...rows]
+  /** The DSH 0.4+ environments lookup that resolves each environment's main directory. */
+  readonly environments = {
+    mainDirectory: (id: string): string => {
+      const directory = this.directories.get(id)
+      if (directory === undefined) throw new Error(`unknown environment "${id}"`)
+      return directory
+    },
+  }
+
+  constructor(rows: readonly { readonly id: string; readonly path: string; readonly title: string }[]) {
+    this.rows = rows.map(row => {
+      const environmentId = `environment-${row.id}`
+      this.directories.set(environmentId, row.path)
+      return { id: row.id, defaultEnvironmentId: environmentId, title: row.title }
+    })
   }
 
   list(): readonly FakeWorkspace[] {
@@ -70,11 +84,14 @@ export class FakeWorkspaceRegistry {
   }
 
   resolveByPath(path: string): Promise<FakeWorkspace | undefined> {
-    return Promise.resolve(this.rows.find(row => row.path === path))
+    return Promise.resolve(this.rows.find(row => this.directories.get(row.defaultEnvironmentId) === path))
   }
 
   create(path: string, title?: string): Promise<FakeWorkspace> {
-    const row: FakeWorkspace = { id: `workspace-${this.rows.length + 1}`, path, title: title ?? path }
+    const id = `workspace-${this.rows.length + 1}`
+    const environmentId = `environment-${id}`
+    this.directories.set(environmentId, path)
+    const row: FakeWorkspace = { id, defaultEnvironmentId: environmentId, title: title ?? path }
     this.rows.push(row)
     return Promise.resolve(row)
   }
@@ -112,6 +129,8 @@ export interface InvokeOptions {
   readonly host?: string
   readonly origin?: string | undefined
   readonly contentType?: string
+  /** Authenticated DSH peer passed as the route handler's third argument. */
+  readonly identity?: unknown
 }
 
 /** Decoded route result. */
@@ -180,7 +199,7 @@ export async function invokeRoute(server: FakeWebServer, options: InvokeOptions)
   request.socket = { remoteAddress: options.peer ?? '127.0.0.1' }
 
   const response = new FakeResponse()
-  await route.handler(request, response)
+  await route.handler(request, response, options.identity)
 
   let json: unknown = null
   if (response.body !== '') {
@@ -207,7 +226,11 @@ export interface HostHarness {
  * @param workspacePath - absolute directory the single fake Workspace points at.
  * @returns the harness pieces.
  */
-export function createHostHarness(subprocess: FakeSubprocess, workspacePath: string): HostHarness {
+export function createHostHarness(
+  subprocess: FakeSubprocess,
+  workspacePath: string,
+  extraServices: Readonly<Record<string, unknown>> = {},
+): HostHarness {
   const server = new FakeWebServer()
   const workspaces = new FakeWorkspaceRegistry([{ id: 'workspace-1', path: workspacePath, title: 'repo' }])
   const ctx = createFakeContext({
@@ -215,6 +238,7 @@ export function createHostHarness(subprocess: FakeSubprocess, workspacePath: str
     subprocess,
     workspaceRegistry: workspaces,
     workingDirectory: fakeWorkingDirectory,
+    ...extraServices,
   })
   return { server, workspaces, subprocess, ctx }
 }

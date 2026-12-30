@@ -68,7 +68,7 @@ interface JobRecord {
 /** Operations the router needs from the read-route module. */
 export interface ActionService {
   readonly runner: GitRunner
-  resolveRepo(workspaceId: string): Promise<ResolvedRepo>
+  resolveRepo(workspaceId: string, sessionId?: string): Promise<ResolvedRepo>
   /** Drop the cached snapshot after a write. */
   invalidate(root: string): void
 }
@@ -400,7 +400,7 @@ export function createActionRouter(service: ActionService): ActionRouteHandler {
       const parsed = parseActionRequest(body.value)
       if (!parsed.ok) throw new RouteFailure(parsed.code, statusFor(parsed.code), parsed.message)
       const action = parsed.action
-      const repo = await service.resolveRepo(action.workspaceId)
+      const repo = await service.resolveRepo(action.workspaceId, action.sessionId)
 
       if (path === '/confirm') {
         const entry = issue(action, repo)

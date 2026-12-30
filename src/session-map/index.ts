@@ -286,7 +286,7 @@ export function apply(ctx: Context): void {
   // Remote belongs to another package, so it is an optional capability: a
   // composition without it keeps every other seat, and this one simply never
   // appears.
-  ctx.inject(['slots', 'remote', 'remote.workspaceFiles'], (scope) => {
+  ctx.inject(['slots', 'remote', 'remote:workspaceFiles'], (scope) => {
     const scopedSlots = lookup<SlotsService>(scope, 'slots')
     const remote = lookup<GitBranchRuntime>(scope, 'remote')
     if (scopedSlots === undefined || remote === undefined) return
@@ -318,7 +318,7 @@ export function apply(ctx: Context): void {
   // its own, no cold Agent, and no second discovery pass. `remote.skills`
   // belongs to another package, so it stays an optional capability: a
   // composition without it keeps every other seat and simply omits this tab.
-  ctx.inject(['slots', 'remote', 'remote.skills'], (scope) => {
+  ctx.inject(['slots', 'remote', 'remote:skills'], (scope) => {
     const scopedSlots = lookup<SlotsService>(scope, 'slots')
     if (scopedSlots === undefined) return
     const SessionSkillsTab = createSessionSkillsTab(createSessionSkillRuntime(scope))

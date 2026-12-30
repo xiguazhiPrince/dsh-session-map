@@ -216,6 +216,7 @@ describe('模型卡片视图', () => {
     expect(resolveBadgeTextOf({}, 'zh-CN')).toBe('')
     expect(currentLocaleOf({ getLocale: () => ({ locale: 'en-US' }) })).toBe('en-US')
     expect(currentLocaleOf({ getSnapshot: () => ({ id: 'zh-CN' }) })).toBe('zh-CN')
+    expect(currentLocaleOf({ getLocale: () => ({ active: 'ja' }) })).toBe('ja')
     expect(currentLocaleOf(undefined)).toBe('zh')
     const view = buildModelCardsView(snapshot({
       current: { provider: 'opencode-go', model: 'deepseek-v4.1-flash' },

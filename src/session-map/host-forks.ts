@@ -40,6 +40,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from '../git-workspace/host-http'
 import {
@@ -294,7 +295,7 @@ export function installSessionForkHost(ctx: Context, options: SessionForkHostOpt
     return { ok: true, version: SESSION_FORK_VERSION, forks: records }
   }
 
-  const handler = async (request: RouteRequest, response: RouteResponse): Promise<void> => {
+  const handler = async (request: RouteRequest, response: RouteResponse, peer?: RoutePeer): Promise<void> => {
     try {
       const url = new URL(request.url ?? '/', 'http://localhost')
       const method = (request.method ?? 'GET').toUpperCase()
@@ -314,8 +315,8 @@ export function installSessionForkHost(ctx: Context, options: SessionForkHostOpt
           return
         }
         // The browser half is the only writer, and this route mutates the
-        // plugin's durable ledger: keep it on this machine like the Git routes.
-        if (!isTrustedRequest(request)) {
+        // plugin's durable ledger; the authenticated peer check stays its gate.
+        if (!isTrustedRequest(request, peer)) {
           sendJson(response, 403, { ok: false, error: { code: 'forbidden', message: 'same-machine requests only' } })
           return
         }

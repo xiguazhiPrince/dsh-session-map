@@ -52,6 +52,7 @@ import { createActionRouter } from './host-actions'
 import { GitRunError, GitRunner, type SubprocessService } from './host-process'
 import { GIT_WORKSPACE_ROUTE } from './route'
 import type { WorkspaceRegistryService } from './host-clone'
+import { workspaceMainDirectory } from '../workspace-directory'
 
 /** Marker files whose presence means an operation is in progress. */
 const OPERATION_MARKERS = [
@@ -92,6 +93,8 @@ export type GitWindowRouteHandler = (
 export interface GitWindowDeps {
   readonly subprocess: SubprocessService
   readonly workspaces: WorkspaceRegistryService
+  /** Resolve one Session's current working directory, when the composition provides it. */
+  readonly sessionDirectory?: ((sessionId: string) => Promise<string | undefined>) | undefined
 }
 
 /** Cached snapshot plus the receipts that produced it. */
@@ -122,6 +125,15 @@ async function readPlatform(subprocess: SubprocessService): Promise<GitPlatform>
   }
 }
 
+/** Resolve one path through symlinks, falling back to its normalized spelling. */
+async function canonicalDirectory(path: string): Promise<string> {
+  try {
+    return await realpath(path)
+  } catch {
+    return resolve(path)
+  }
+}
+
 /** Validate one required query string. */
 function requiredString(url: URL, name: string): string {
   const value = url.searchParams.get(name)
@@ -129,6 +141,18 @@ function requiredString(url: URL, name: string): string {
     throw new RouteFailure('invalid-request', 400, `"${name}" is required`)
   }
   return value.trim()
+}
+
+/** Read the optional Session whose current work tree a request targets. */
+function optionalSessionId(url: URL): string | undefined {
+  const raw = url.searchParams.get('sessionId')
+  if (raw === null) return undefined
+  const value = raw.trim()
+  if (value === '') return undefined
+  if (value.length > 200 || /[\u0000-\u001f\u007f]/.test(value)) {
+    throw new RouteFailure('invalid-request', 400, '"sessionId" is not valid')
+  }
+  return value
 }
 
 /** Validate one optional free-text filter. */
@@ -166,7 +190,7 @@ function integerParam(url: URL, name: string, fallback: number, min: number, max
 }
 
 /** Build one read invocation from a resolved executable and repository. */
-function read(gitPath: string, repo: ResolvedRepo, args: readonly string[], options: { timeoutMs?: number; label?: string } = {}): GitInvocation {
+function read(gitPath: string, repo: Pick<ResolvedRepo, 'root'>, args: readonly string[], options: { timeoutMs?: number; label?: string } = {}): GitInvocation {
   return readInvocation(gitPath, repo.root, args, options)
 }
 
@@ -195,24 +219,34 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
   const repos = new Map<string, { readonly repo: ResolvedRepo; readonly at: number }>()
   const platform = new WeakMap<SubprocessService, GitPlatform>()
 
-  /** Resolve one workspace id into a contained repository root. */
-  const resolveRepo = async (workspaceId: string): Promise<ResolvedRepo> => {
-    const cachedRepo = repos.get(workspaceId)
-    if (cachedRepo !== undefined && Date.now() - cachedRepo.at < 30_000) return cachedRepo.repo
-    const workspace = workspaces.get(workspaceId)
-    if (workspace === undefined) {
-      throw new RouteFailure('workspace-not-found', 404, 'the requested workspace is not registered')
+  /** Read one cached repository resolution, dropping it after its short TTL. */
+  const freshRepo = (key: string): ResolvedRepo | undefined => {
+    const cached = repos.get(key)
+    if (cached === undefined) return undefined
+    if (Date.now() - cached.at >= 30_000) {
+      repos.delete(key)
+      return undefined
     }
+    return cached.repo
+  }
+
+  /**
+   * Probe one directory into a repository.
+   * @param directory - the Workspace directory or a Session's working directory.
+   * @param sessionScoped - whether the repository root may be an ancestor of the directory.
+   * @returns the resolved repository.
+   */
+  const probeRepo = async (directory: string, sessionScoped: boolean): Promise<ResolvedRepo> => {
     let workspacePath: string
     try {
-      workspacePath = await realpath(workspace.path)
+      workspacePath = await realpath(directory)
     } catch {
       throw new RouteFailure('invalid-path', 400, 'the workspace directory does not exist')
     }
     const world = platform.get(subprocess) ?? await readPlatform(subprocess)
     platform.set(subprocess, world)
     const gitPath = await runner.gitPath()
-    const probe = await runner.run(read(gitPath, { root: workspacePath, gitDir: '', platform: world }, repoProbeArgs()))
+    const probe = await runner.run(read(gitPath, { root: workspacePath }, repoProbeArgs()))
     if (probe.exitCode !== 0) {
       const failure = classifyFailure(probe.stderr, probe.exitCode)
       if (failure.code === 'internal') {
@@ -233,13 +267,85 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
     } catch {
       root = parsed.topLevel
     }
-    if (!isPathInside(workspacePath, root, world)) {
+    const containsWorkspace = isPathInside(workspacePath, root, world)
+    const insideSessionDirectory = sessionScoped && isPathInside(root, workspacePath, world)
+    if (!containsWorkspace && !insideSessionDirectory) {
       throw new RouteFailure('invalid-path', 400, 'the repository root is outside the workspace')
     }
     const gitDir = isAbsolute(parsed.gitDir) ? parsed.gitDir : resolve(workspacePath, parsed.gitDir)
-    const repo: ResolvedRepo = { root, gitDir, platform: world }
-    repos.set(workspaceId, { repo, at: Date.now() })
+    const commonDir = isAbsolute(parsed.commonDir) ? parsed.commonDir : resolve(workspacePath, parsed.commonDir)
+    const [canonicalGit, canonicalCommon] = await Promise.all([canonicalDirectory(gitDir), canonicalDirectory(commonDir)])
+    return {
+      root,
+      gitDir,
+      commonDir,
+      isWorktree: canonicalGit !== canonicalCommon,
+      platform: world,
+    }
+  }
+
+  /** Resolve one Workspace's main directory into a contained repository. */
+  const resolveWorkspaceRepo = async (workspaceId: string): Promise<ResolvedRepo> => {
+    const key = `workspace:${workspaceId}`
+    const cachedRepo = freshRepo(key)
+    if (cachedRepo !== undefined) return cachedRepo
+    const workspace = workspaces.get(workspaceId)
+    if (workspace === undefined) {
+      throw new RouteFailure('workspace-not-found', 404, 'the requested workspace is not registered')
+    }
+    const registeredPath = workspaceMainDirectory(workspaces, workspace)
+    if (registeredPath === undefined) {
+      throw new RouteFailure('invalid-path', 400, 'the workspace directory does not exist')
+    }
+    const repo = await probeRepo(registeredPath, false)
+    repos.set(key, { repo, at: Date.now() })
     return repo
+  }
+
+  /** Resolve one Session's current directory into its repository, when it has one. */
+  const resolveSessionRepo = async (sessionId: string): Promise<ResolvedRepo | undefined> => {
+    if (deps.sessionDirectory === undefined) return undefined
+    let directory: string | undefined
+    try {
+      directory = await deps.sessionDirectory(sessionId)
+    } catch {
+      return undefined
+    }
+    if (directory === undefined || !isAbsolute(directory)) return undefined
+    let canonical: string
+    try {
+      canonical = await realpath(directory)
+    } catch {
+      return undefined
+    }
+    const key = `directory:${canonical}`
+    const cachedRepo = freshRepo(key)
+    if (cachedRepo !== undefined) return cachedRepo
+    try {
+      const repo = await probeRepo(canonical, true)
+      repos.set(key, { repo, at: Date.now() })
+      return repo
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * Resolve the repository a request targets.
+   *
+   * A Session-scoped page passes its Session id, so the Session's current
+   * directory wins when it is a Git work tree (for example a linked worktree);
+   * an unusable or absent Session directory falls back to the Workspace.
+   * @param workspaceId - the Workspace row the page is showing.
+   * @param sessionId - the Session the page is scoped to, when it is scoped.
+   * @returns the repository to operate on.
+   */
+  const resolveRepo = async (workspaceId: string, sessionId?: string): Promise<ResolvedRepo> => {
+    if (sessionId !== undefined) {
+      const fromSession = await resolveSessionRepo(sessionId)
+      if (fromSession !== undefined) return fromSession
+    }
+    return resolveWorkspaceRepo(workspaceId)
   }
 
   const actions = createActionRouter({
@@ -250,7 +356,13 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
 
   /** Fingerprint the files that move when refs or the index change. */
   const readVersion = async (repo: ResolvedRepo): Promise<string> => {
-    const files = ['index', 'HEAD', 'packed-refs', 'FETCH_HEAD', 'ORIG_HEAD'].map(name => join(repo.gitDir, name))
+    const files = [...new Set([
+      join(repo.gitDir, 'index'),
+      join(repo.gitDir, 'HEAD'),
+      join(repo.commonDir, 'packed-refs'),
+      join(repo.gitDir, 'FETCH_HEAD'),
+      join(repo.gitDir, 'ORIG_HEAD'),
+    ])]
     let text = ''
     for (const file of files) {
       try {
@@ -260,11 +372,13 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
         text += `${file}:0;`
       }
     }
-    try {
-      const refs = await stat(join(repo.gitDir, 'refs'))
-      text += `refs:${refs.mtimeMs};`
-    } catch {
-      // A packed repository may have no refs directory yet.
+    for (const dir of [...new Set([join(repo.gitDir, 'refs'), join(repo.commonDir, 'refs')])]) {
+      try {
+        const refs = await stat(dir)
+        text += `${dir}:${refs.mtimeMs};`
+      } catch {
+        // A packed repository may have no refs directory yet.
+      }
     }
     return fingerprint(text)
   }
@@ -349,7 +463,7 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
       stale: false,
       truncated: status.truncated || refs.truncated || statusRun.truncated || refsRun.truncated,
       version,
-      repo: { root: repo.root, gitDir: repo.gitDir, isBare: false, isWorktree: false },
+      repo: { root: repo.root, gitDir: repo.gitDir, isBare: false, isWorktree: repo.isWorktree },
       head: {
         oid: status.head.oid,
         branch: status.head.branch,
@@ -379,14 +493,14 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
 
   /** Snapshot route payload builder. */
   const snapshotPayload = async (url: URL, controller: AbortController): Promise<{ snapshot: RepoSnapshot; commands: readonly CommandReceipt[] }> => {
-    const repo = await resolveRepo(requiredString(url, 'workspaceId'))
+    const repo = await resolveRepo(requiredString(url, 'workspaceId'), optionalSessionId(url))
     const cached = await buildSnapshot(repo, controller)
     return { snapshot: cached.snapshot, commands: cached.commands }
   }
 
   /** Log page route. */
   const logRoute = async (url: URL, controller: AbortController): Promise<unknown> => {
-    const repo = await resolveRepo(requiredString(url, 'workspaceId'))
+    const repo = await resolveRepo(requiredString(url, 'workspaceId'), optionalSessionId(url))
     const ref = optionalFilter(url, 'ref')
     if (ref !== undefined && !isSafeRefName(ref) && !isSafeHash(ref)) {
       throw new RouteFailure('invalid-ref', 400, 'the requested ref is not a valid name')
@@ -448,7 +562,7 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
 
   /** Commit-detail route. */
   const commitRoute = async (url: URL, controller: AbortController): Promise<unknown> => {
-    const repo = await resolveRepo(requiredString(url, 'workspaceId'))
+    const repo = await resolveRepo(requiredString(url, 'workspaceId'), optionalSessionId(url))
     const hash = requiredString(url, 'hash')
     if (!isSafeHash(hash)) throw new RouteFailure('invalid-ref', 400, 'the commit hash is not valid')
     const gitPath = await runner.gitPath()
@@ -490,7 +604,7 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
 
   /** Diff route. */
   const diffRoute = async (url: URL, controller: AbortController): Promise<unknown> => {
-    const repo = await resolveRepo(requiredString(url, 'workspaceId'))
+    const repo = await resolveRepo(requiredString(url, 'workspaceId'), optionalSessionId(url))
     const fileParam = requiredString(url, 'file')
     const normalized = normalizeRepoRelativePath(fileParam)
     if (!normalized.ok) throw new RouteFailure('invalid-path', 400, normalized.message)
@@ -526,7 +640,7 @@ export function createGitWindowHandler(deps: GitWindowDeps): GitWindowRouteHandl
 
   /** Push-preview route: commits and files above the branch's upstream. */
   const pushPreviewRoute = async (url: URL, controller: AbortController): Promise<unknown> => {
-    const repo = await resolveRepo(requiredString(url, 'workspaceId'))
+    const repo = await resolveRepo(requiredString(url, 'workspaceId'), optionalSessionId(url))
     const gitPath = await runner.gitPath()
     const commands: CommandReceipt[] = []
     const upstream = await runner.run(read(gitPath, repo, upstreamRefArgs(), { label: 'push-upstream' }), controller.signal)

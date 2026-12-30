@@ -36,6 +36,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from '../git-workspace/host-http'
 import {
@@ -2819,8 +2820,8 @@ export function installMcpManagerHost(ctx: Context): void {
   const webServer = lookup<WebServerService>(ctx, 'webServer')
   if (webServer === undefined) return
 
-  const handler = async (request: RouteRequest, response: RouteResponse): Promise<void> => {
-    if (!isTrustedRequest(request)) {
+  const handler = async (request: RouteRequest, response: RouteResponse, peer?: RoutePeer): Promise<void> => {
+    if (!isTrustedRequest(request, peer)) {
       sendFailure(response, 403, 'not-trusted', '仅允许本机同源请求访问 MCP 管理接口')
       return
     }

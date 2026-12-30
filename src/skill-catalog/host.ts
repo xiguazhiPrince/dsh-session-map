@@ -33,6 +33,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { stat } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { errorMessage } from '../git-workspace/git'
+import { workspaceMainDirectory } from '../workspace-directory'
 import {
   bucketSkillSummaries,
   type ProjectSkillGroup,
@@ -73,13 +74,14 @@ interface AgentPresetsService {
 /** One durable Workspace entity, as far as project grouping needs. */
 interface WorkspaceEntity {
   readonly id: unknown
-  readonly path: unknown
+  readonly defaultEnvironmentId: unknown
   readonly title?: unknown
 }
 
 /** The durable Workspace registry this Host plugin reads. */
 interface WorkspacesService {
   list(): readonly WorkspaceEntity[]
+  readonly environments?: { mainDirectory(id: string): string } | undefined
 }
 
 /** Services one catalog read needs; each may be absent in a thin composition. */
@@ -186,11 +188,13 @@ interface ProjectCandidate {
  */
 async function collectProjectCandidates(
   workspaces: readonly WorkspaceEntity[],
+  registry: WorkspacesService | undefined,
 ): Promise<ProjectCandidate[]> {
   const byRoot = new Map<string, ProjectCandidate>()
   for (const workspace of workspaces) {
-    if (typeof workspace.path !== 'string' || workspace.path === '') continue
-    const root = await resolveProjectRoot(workspace.path)
+    const directory = workspaceMainDirectory(registry, workspace)
+    if (directory === undefined) continue
+    const root = await resolveProjectRoot(directory)
     const candidate = byRoot.get(root) ?? { root, workspaceIds: [], workspaceTitles: [] }
     candidate.workspaceIds.push(String(workspace.id))
     candidate.workspaceTitles.push(
@@ -279,7 +283,7 @@ export async function readCatalog(services: CatalogServices): Promise<SkillCatal
     }
 
     const globalBuckets = bucketSkillSummaries(globalSummaries)
-    const candidates = await collectProjectCandidates(services.workspaces?.list() ?? [])
+    const candidates = await collectProjectCandidates(services.workspaces?.list() ?? [], services.workspaces)
     const projects: ProjectSkillGroup[] = []
     for (const candidate of candidates) {
       projects.push(await readProjectGroup(skills, candidate, scope))

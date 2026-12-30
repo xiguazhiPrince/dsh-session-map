@@ -288,7 +288,7 @@ describe('installNotifications', () => {
       slots,
       sessions,
       uiWorkspace,
-      'uiSession.sessionStatus': statusTable,
+      'uiSession:sessionStatus': statusTable,
     })
 
     installNotifications(ctx)

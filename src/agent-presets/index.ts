@@ -63,9 +63,9 @@ export function installAgentPresetBar(ctx: Context): void {
     return () => { element.remove() }
   }, 'agent-presets: stylesheet')
 
-  ctx.inject(['slots', 'remote', 'remote.agentPresets'], (scope) => {
+  ctx.inject(['slots', 'remote', 'remote:agentPresets'], (scope) => {
     const scopedSlots = lookup<SlotsService>(scope, 'slots')
-    const presets = lookup<AgentPresetsRemote>(scope, 'remote.agentPresets')
+    const presets = lookup<AgentPresetsRemote>(scope, 'remote:agentPresets')
     if (scopedSlots === undefined || presets === undefined) return
 
     const remoteEvents = lookup<RemoteEventsFace>(scope, 'remote')

@@ -5,7 +5,9 @@
  * metadata through the Host's `workspaceFiles` Remote: `.git/HEAD` names the
  * checked-out branch, a `.git` file points at the real directory of a linked
  * worktree, and a change notification on whichever HEAD was found keeps the
- * badge current when the reader switches branch.
+ * badge current when the reader switches branch. Every read carries an
+ * absolute path resolved against the Session's working directory, and the
+ * selected execution host when the Session runs remotely.
  *
  * A folder without a repository is a normal state, not an error: the badge
  * says so and follows `.git` itself, so initialising a repository later also
@@ -47,15 +49,21 @@ export interface GitWatchHandle extends AsyncIterable<GitWatchFrame> {
   dispose?(): void
 }
 
+/** One file coordinate; `hostId` names the remote execution host when there is one. */
+export interface WorkspaceLocation {
+  readonly path: string
+  readonly hostId?: string | undefined
+}
+
 /** The Host file Remote as this badge reads it. */
 export interface WorkspaceFilesRemote {
   read(
     sessionId: string,
-    path: string,
+    location: WorkspaceLocation,
     range: { readonly offset?: number; readonly limit?: number },
     signal?: AbortSignal,
   ): Promise<RemoteResult<WorkspaceFileText>>
-  changes(sessionId: string, path: string, signal?: AbortSignal): GitWatchHandle
+  changes(sessionId: string, location: WorkspaceLocation, signal?: AbortSignal): GitWatchHandle
 }
 
 /** The Remote face this badge needs from `ctx.remote`. */
@@ -63,9 +71,13 @@ export interface GitBranchRuntime {
   readonly workspaceFiles: WorkspaceFilesRemote
 }
 
-/** The slot props a Session-scoped list entry receives. */
+/** The slot props this Session-scoped composer entry receives. */
 export interface GitBranchProps {
   readonly sessionId: string
+  /** Standard slot prop: reads one Session projection value. */
+  readonly useProjection?: ((key: string) => unknown) | undefined
+  /** Standard slot prop: reads the Session snapshot as a fallback for its directory. */
+  readonly useSession?: (<T>(selector: (state: { readonly cwd?: string | undefined }) => T) => T) | undefined
 }
 
 /** What the badge knows about the current repository. */
@@ -76,6 +88,8 @@ export type GitBranchState =
     readonly branch: string
     readonly detached: boolean
     readonly headPath: string
+    /** True when the checkout is a linked worktree (`.git` file with a `commondir`). */
+    readonly isWorktree: boolean
   }
   | { readonly status: 'none'; readonly watchPath: string }
   | { readonly status: 'error'; readonly message: string; readonly watchPath?: string | undefined }
@@ -125,6 +139,39 @@ export function parseGitdir(text: string): string | undefined {
   if (match === null) return undefined
   const target = match[1]?.trim() ?? ''
   return target === '' ? undefined : target
+}
+
+/** Whether a path uses a Windows drive or UNC prefix. */
+function isWindowsStylePath(value: string): boolean {
+  return /^[A-Za-z]:[/\\]/.test(value) || value.startsWith('\\\\')
+}
+
+/**
+ * Resolve a workspace-relative path into the Host-facing spelling.
+ *
+ * Mirrors the product's own helper: an already absolute path stays as given,
+ * and a relative path joins the Session's directory with its separator style.
+ * @param cwd - the Session's working directory, when known.
+ * @param path - absolute or workspace-relative path.
+ * @returns an absolute path when a directory is available, otherwise the input.
+ */
+export function resolveSessionPath(cwd: string | undefined, path: string): string {
+  if (path.startsWith('/') || isWindowsStylePath(path)) return path
+  if (cwd === undefined || cwd === '') return path
+  const separator = isWindowsStylePath(cwd) && cwd.includes('\\') ? '\\' : '/'
+  const base = cwd.replace(/[/\\]+$/, '')
+  const relative = path.replace(/^(?:\.?[/\\])+/, '')
+  return `${base}${separator}${relative}`
+}
+
+/**
+ * Bind one absolute path to the Session's execution host, when it has one.
+ * @param path - absolute path on the local machine or the named host.
+ * @param hostId - remote execution host id, omitted for the local host.
+ * @returns the workspace-file location.
+ */
+export function workspaceLocation(path: string, hostId?: string): WorkspaceLocation {
+  return hostId === undefined || hostId === '' ? { path } : { path, hostId }
 }
 
 /**
@@ -202,10 +249,12 @@ function isMissing(error: RemoteFailure): boolean {
 export async function readGitBranch(
   files: WorkspaceFilesRemote,
   sessionId: string,
+  directory: string,
+  hostId: string | undefined,
   signal: AbortSignal,
 ): Promise<GitBranchState> {
   try {
-    const head = await files.read(sessionId, '.git/HEAD', {}, signal)
+    const head = await files.read(sessionId, workspaceLocation(resolveSessionPath(directory, '.git/HEAD'), hostId), {}, signal)
     if (head.ok) {
       const parsed = parseHead(head.value.text)
       if (parsed !== undefined) {
@@ -214,6 +263,7 @@ export async function readGitBranch(
           branch: parsed.branch,
           detached: parsed.detached,
           headPath: head.value.absolutePath,
+          isWorktree: false,
         }
       }
       return {
@@ -228,29 +278,40 @@ export async function readGitBranch(
     // directory; a normal repository has a `.git` directory, whose `HEAD` the
     // first read would have found. Reading the marker as text distinguishes
     // the two without a directory listing.
-    const marker = await files.read(sessionId, '.git', {}, signal)
+    const markerPath = resolveSessionPath(directory, '.git')
+    const marker = await files.read(sessionId, workspaceLocation(markerPath, hostId), {}, signal)
     if (!marker.ok) {
-      if (isMissing(marker.error)) return { status: 'none', watchPath: '.git' }
+      if (isMissing(marker.error)) return { status: 'none', watchPath: markerPath }
       return failureState(marker.error)
     }
     const gitdir = parseGitdir(marker.value.text)
-    if (gitdir === undefined) return { status: 'none', watchPath: '.git' }
+    if (gitdir === undefined) return { status: 'none', watchPath: markerPath }
 
-    const headPath = resolveGitPath(marker.value.absolutePath, gitdir) + '/HEAD'
-    const linked = await files.read(sessionId, headPath, {}, signal)
+    const gitDir = resolveGitPath(marker.value.absolutePath, gitdir)
+    const headPath = gitDir + '/HEAD'
+    const linked = await files.read(sessionId, workspaceLocation(headPath, hostId), {}, signal)
     if (!linked.ok) {
-      if (isMissing(linked.error)) return { status: 'none', watchPath: '.git' }
+      if (isMissing(linked.error)) return { status: 'none', watchPath: markerPath }
       return failureState(linked.error)
     }
     const parsed = parseHead(linked.value.text)
     if (parsed === undefined) {
       return { status: 'error', message: '无法解析 ' + headPath, watchPath: headPath }
     }
+    // A linked worktree's gitdir carries a `commondir` pointer to the shared
+    // repository; a submodule's gitdir does not.
+    const commonDir = await files.read(
+      sessionId,
+      workspaceLocation(gitDir + '/commondir', hostId),
+      {},
+      signal,
+    )
     return {
       status: 'branch',
       branch: parsed.branch,
       detached: parsed.detached,
       headPath,
+      isWorktree: commonDir.ok,
     }
   } catch (cause) {
     if (signal.aborted) return { status: 'loading' }
@@ -272,19 +333,30 @@ function failureState(error: RemoteFailure): GitBranchState {
  * Follow one repository's HEAD and re-resolve on every write.
  * @param runtime - the Remote face.
  * @param sessionId - the Session whose workspace is read.
+ * @param directory - the Session's absolute working directory, when known.
+ * @param hostId - the Session's execution host, when it is not the local machine.
  * @returns the latest state, starting as loading.
  */
-function useGitBranch(runtime: GitBranchRuntime, sessionId: string): GitBranchState {
+function useGitBranch(
+  runtime: GitBranchRuntime,
+  sessionId: string,
+  directory: string | undefined,
+  hostId: string | undefined,
+): GitBranchState {
   const [state, setState] = React.useState<GitBranchState>({ status: 'loading' })
 
   React.useEffect(() => {
+    if (directory === undefined) {
+      setState({ status: 'none', watchPath: '' })
+      return undefined
+    }
     const controller = new AbortController()
     let disposed = false
     let handle: GitWatchHandle | undefined
 
     const run = async (): Promise<void> => {
       for (;;) {
-        const reading = await readGitBranch(runtime.workspaceFiles, sessionId, controller.signal)
+        const reading = await readGitBranch(runtime.workspaceFiles, sessionId, directory, hostId, controller.signal)
         if (disposed || controller.signal.aborted) return
         setState(reading)
         if (reading.status === 'loading') return
@@ -296,7 +368,11 @@ function useGitBranch(runtime: GitBranchRuntime, sessionId: string): GitBranchSt
         if (watchPath === undefined) return
         let changed = false
         try {
-          handle = runtime.workspaceFiles.changes(sessionId, watchPath, controller.signal)
+          handle = runtime.workspaceFiles.changes(
+            sessionId,
+            workspaceLocation(watchPath, hostId),
+            controller.signal,
+          )
           for await (const frame of handle) {
             if (disposed || controller.signal.aborted) return
             if (frame.kind === 'change') {
@@ -323,9 +399,21 @@ function useGitBranch(runtime: GitBranchRuntime, sessionId: string): GitBranchSt
       handle?.dispose?.()
       handle = undefined
     }
-  }, [runtime, sessionId])
+  }, [runtime, sessionId, directory, hostId])
 
   return state
+}
+
+/**
+ * First non-empty string in a list of projected or snapshot values.
+ * @param values - candidate values from most to least specific.
+ * @returns the first non-empty string, or `undefined`.
+ */
+function firstNonEmpty(...values: readonly unknown[]): string | undefined {
+  for (const value of values) {
+    if (typeof value === 'string' && value !== '') return value
+  }
+  return undefined
 }
 
 /** The glyph and text one state projects. */
@@ -333,6 +421,8 @@ export interface BranchView {
   readonly text: string
   readonly title: string
   readonly className: string
+  /** True when the badge should show the linked-worktree marker. */
+  readonly worktree: boolean
 }
 
 /**
@@ -343,18 +433,35 @@ export interface BranchView {
 export function branchBadgeView(state: GitBranchState): BranchView {
   switch (state.status) {
     case 'loading':
-      return { text: 'Git …', title: '正在读取当前 Git 分支', className: 'dsm-git dsm-git--muted' }
+      return { text: 'Git …', title: '正在读取当前 Git 分支', className: 'dsm-git dsm-git--muted', worktree: false }
     case 'branch':
-      return state.detached
-        ? { text: state.branch, title: '分离 HEAD：' + state.branch, className: 'dsm-git' }
-        : { text: state.branch, title: '当前 Git 分支：' + state.branch, className: 'dsm-git' }
+      if (state.detached) {
+        return {
+          text: state.branch,
+          title: (state.isWorktree ? '分离 HEAD（工作树）：' : '分离 HEAD：') + state.branch,
+          className: 'dsm-git',
+          worktree: state.isWorktree,
+        }
+      }
+      return {
+        text: state.branch,
+        title: (state.isWorktree ? '当前 Git 分支（工作树）：' : '当前 Git 分支：') + state.branch,
+        className: 'dsm-git',
+        worktree: state.isWorktree,
+      }
     case 'none':
-      return { text: '无 Git 仓库', title: '当前会话的工作区不是 Git 仓库', className: 'dsm-git dsm-git--muted' }
+      return {
+        text: '无 Git 仓库',
+        title: '当前会话的工作区不是 Git 仓库',
+        className: 'dsm-git dsm-git--muted',
+        worktree: false,
+      }
     case 'error':
       return {
         text: 'Git 读取失败',
         title: '读取当前 Git 分支失败：' + state.message,
         className: 'dsm-git dsm-git--error',
+        worktree: false,
       }
   }
 }
@@ -396,6 +503,27 @@ const BRANCH_GLYPH = React.createElement(
 )
 
 /**
+ * Render one projected branch view as the composer badge element.
+ * @param view - text, tooltip, modifier class, and linked-worktree marker.
+ * @returns the badge element.
+ */
+export function branchBadgeElement(view: BranchView): React.ReactElement {
+  return React.createElement(
+    'span',
+    {
+      className: view.className,
+      title: view.title,
+      'aria-label': view.title,
+    },
+    BRANCH_GLYPH,
+    React.createElement('span', { className: 'dsm-git__name' }, view.text),
+    view.worktree
+      ? React.createElement('span', { className: 'dsm-git__tag' }, '工作树')
+      : null,
+  )
+}
+
+/**
  * Build the badge component for one plugin run.
  * @param runtime - the Remote face captured at apply time.
  * @returns the component to register in `conversation.input.left`.
@@ -404,18 +532,21 @@ export function createGitBranchBadge(
   runtime: GitBranchRuntime,
 ): (props: GitBranchProps) => React.ReactElement {
   function GitBranchBadge(props: GitBranchProps): React.ReactElement {
-    const state = useGitBranch(runtime, props.sessionId)
+    const { sessionId } = props
+    const project = typeof props.useProjection === 'function' ? props.useProjection : undefined
+    const hostValue = project === undefined ? undefined : project('workingDirectoryHost')
+    const host = typeof hostValue === 'object' && hostValue !== null
+      ? hostValue as { readonly id?: unknown; readonly cwd?: unknown }
+      : undefined
+    const hostId = typeof host?.id === 'string' && host.id !== '' ? host.id : undefined
+    const projectedCwd = project === undefined ? undefined : project('workingDirectory')
+    const sessionCwd = typeof props.useSession === 'function' ? props.useSession(state => state.cwd) : undefined
+    const directory = hostId === undefined
+      ? firstNonEmpty(projectedCwd, sessionCwd)
+      : firstNonEmpty(host?.cwd, projectedCwd, sessionCwd)
+    const state = useGitBranch(runtime, sessionId, directory, hostId)
     const view = branchBadgeView(state)
-    return React.createElement(
-      'span',
-      {
-        className: view.className,
-        title: view.title,
-        'aria-label': view.title,
-      },
-      BRANCH_GLYPH,
-      React.createElement('span', { className: 'dsm-git__name' }, view.text),
-    )
+    return branchBadgeElement(view)
   }
   return GitBranchBadge
 }

@@ -28,6 +28,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from '../git-workspace/host-http'
 import { defaultCachePath, loadUsageCache, resolveDshHome, saveUsageCache, type CacheEntry } from './cache'
@@ -304,11 +305,11 @@ export function parseQuery(url: URL, fallbackZone: string): UsageStatsQuery {
  */
 export function createUsageStatsHandler(
   store: UsageStatsStore,
-): (request: RouteRequest, response: RouteResponse) => void {
+): (request: RouteRequest, response: RouteResponse, peer?: RoutePeer) => void {
   const hostZone = Intl.DateTimeFormat().resolvedOptions().timeZone
-  return (request, response) => {
+  return (request, response, peer) => {
     try {
-      if (!isTrustedRequest(request)) {
+      if (!isTrustedRequest(request, peer)) {
         sendJson(response, 403, {
           ok: false,
           error: { code: 'forbidden', message: 'usage statistics are only served to this machine' },

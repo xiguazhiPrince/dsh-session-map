@@ -1,8 +1,8 @@
-﻿/**
+/**
  * Host half of the `dsh-session-map` bundle.
  *
  * This module owns the route family `/plugin-git-workspace`: one prefix handler
- * applies the loopback trust gate once, then hands the request to the clone
+ * applies the trust gate once, then hands the request to the clone
  * routes or to the Git tool window routes.
  *
  * Both registries stay optional and are read per request, so a thin composition
@@ -22,6 +22,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from './host-http'
 import type { SubprocessService } from './host-process'
@@ -47,6 +48,60 @@ function lookup<T>(ctx: Context, name: string): T | undefined {
 }
 
 /**
+ * Build the Session working-directory reader the Git window uses when it is
+ * scoped to one Session.
+ *
+ * The Session projection wins over the header cwd; a Session executing on a
+ * remote host yields nothing because this machine's `git` cannot read that
+ * directory. Missing services or an unknown Session answer `undefined`, so the
+ * Git window falls back to the Workspace directory.
+ * @param ctx - plugin context carrying an optional `sessionQuery` service.
+ * @returns the reader, or one that always answers `undefined`.
+ */
+function createSessionDirectoryResolver(ctx: Context): (sessionId: string) => Promise<string | undefined> {
+  return async (sessionId) => {
+    const query = lookup<{ observeSession?: (id: string) => Promise<unknown> }>(ctx, 'sessionQuery')
+    if (query === undefined || typeof query.observeSession !== 'function') return undefined
+    let observation: unknown
+    try {
+      observation = await query.observeSession(sessionId)
+    } catch {
+      return undefined
+    }
+    try {
+      if (typeof observation !== 'object' || observation === null) return undefined
+      const record = observation as Record<string, unknown>
+      const projections = typeof record['projections'] === 'object' && record['projections'] !== null
+        ? record['projections'] as Record<string, unknown>
+        : undefined
+      const values = projections !== undefined && typeof projections['values'] === 'object' && projections['values'] !== null
+        ? projections['values'] as Record<string, unknown>
+        : undefined
+      // A remote execution host's directory cannot be read by this machine's git.
+      if (values !== undefined && values['workingDirectoryHost'] !== undefined && values['workingDirectoryHost'] !== null) {
+        return undefined
+      }
+      const projected = values === undefined ? undefined : values['workingDirectory']
+      if (typeof projected === 'string' && projected !== '') return projected
+      const header = typeof record['header'] === 'object' && record['header'] !== null
+        ? record['header'] as Record<string, unknown>
+        : undefined
+      const cwd = header === undefined ? undefined : header['cwd']
+      return typeof cwd === 'string' && cwd !== '' ? cwd : undefined
+    } finally {
+      const dispose = (observation as { [Symbol.dispose]?: unknown })[Symbol.dispose]
+      if (typeof dispose === 'function') {
+        try {
+          (dispose as () => void).call(observation)
+        } catch {
+          // Cleanup is best effort; the directory was already copied out.
+        }
+      }
+    }
+  }
+}
+
+/**
  * Install the plugin's Host routes.
  *
  * Call this from a context that provides `webServer`, `subprocess` and
@@ -65,13 +120,17 @@ export function installGitWorkspaceHost(ctx: Context): void {
     workspaces,
     workingDirectory,
   })
-  const gitWindow = createGitWindowHandler({ subprocess, workspaces })
+  const gitWindow = createGitWindowHandler({
+    subprocess,
+    workspaces,
+    sessionDirectory: createSessionDirectoryResolver(ctx),
+  })
 
-  const handler = async (request: RouteRequest, response: RouteResponse): Promise<void> => {
+  const handler = async (request: RouteRequest, response: RouteResponse, peer?: RoutePeer): Promise<void> => {
     try {
-      // The route family carries no server-side auth token; only a request from
-      // this machine, addressed to a loopback Host, may reach any operation.
-      if (!isTrustedRequest(request)) {
+      // The handler runs after DSH's authenticated route gate; a request from
+      // an admitted peer may use any authority the deployment trusts.
+      if (!isTrustedRequest(request, peer)) {
         sendJson(response, 403, { ok: false, error: { code: 'forbidden', message: 'untrusted host' } })
         return
       }

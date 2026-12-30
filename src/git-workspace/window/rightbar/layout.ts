@@ -35,6 +35,7 @@ import { RIGHTBAR_COMMIT_SIDE_MIN } from '../../../ui/breakpoints'
 import { UpdateDialog, readUpdateMode, writeUpdateMode, type UpdateMode } from '../update-dialog'
 import { PushDialog } from '../push-dialog'
 import type { PushPreview } from '../../git-types'
+import { WorktreeBadge } from '../worktree-badge'
 
 /** The HEAD placeholder used before the first snapshot lands. */
 const EMPTY_HEAD: HeadState = {
@@ -301,6 +302,7 @@ export function GitRightbarLayout(props: GitRightbarLayoutProps): React.ReactEle
   const showDetails = width >= DETAILS_MIN_WIDTH
   /** 提交面板挤在差异左边时会窄到只剩一行字：窄了改成抽屉。 */
   const commitAside = width >= COMMIT_SIDE_MIN_WIDTH
+  const worktreeRoot = model.snapshot?.repo.isWorktree === true ? model.snapshot.repo.root : undefined
 
   const [drag, setDrag] = React.useState<{ readonly kind: 'log' | 'commit' | 'logTree' | 'logDetail'; readonly start: number; readonly base: number } | null>(null)
   const [dragValue, setDragValue] = React.useState<number | null>(null)
@@ -485,6 +487,12 @@ export function GitRightbarLayout(props: GitRightbarLayoutProps): React.ReactEle
     props.workspaceLabel === ''
       ? null
       : React.createElement('span', { className: 'dgw-rb__repo', title: props.workspaceLabel }, props.workspaceLabel),
+    worktreeRoot === undefined
+      ? null
+      : React.createElement(WorktreeBadge, {
+          root: worktreeRoot,
+          className: 'dgw-rb__chip dgw-rb__chip--worktree',
+        }),
     ahead === 0 && behind === 0
       ? null
       : React.createElement('span', { className: 'dgw-rb__chip' }, '↑' + ahead + ' ↓' + behind),

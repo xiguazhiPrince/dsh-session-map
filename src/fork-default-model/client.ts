@@ -345,9 +345,9 @@ export function installForkDefaultModelSettings(ctx: Context): void {
     return () => { element.remove() }
   }, 'fork-default-model: stylesheet')
 
-  ctx.inject(['slots', 'remote', 'remote.models'], (scope) => {
+  ctx.inject(['slots', 'remote', 'remote:models'], (scope) => {
     const scopedSlots = lookup<SlotsService>(scope, 'slots')
-    const models = lookup<ModelsRemote>(scope, 'remote.models')
+    const models = lookup<ModelsRemote>(scope, 'remote:models')
     if (scopedSlots === undefined || models === undefined) return
     const Page = createForkDefaultModelSettings(createForkDefaultModelSettingsRuntime(models))
     scope.effect(() => scopedSlots.inject('settings.section', () => scopedSlots.register(

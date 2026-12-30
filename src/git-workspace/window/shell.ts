@@ -32,6 +32,7 @@ import {
   type LogRequest,
 } from './runtime'
 import { ErrorBanner, NoRepo } from './feedback'
+import { WorktreeBadge } from './worktree-badge'
 
 /** Browser-local key remembering the panel is open across reloads. */
 export const PANEL_OPEN_KEY = 'dsh.git-window.panelOpen'
@@ -891,6 +892,7 @@ export function createGitPanel(runtime: GitWindowApi): (props: GitPanelProps) =>
     const head: HeadState | null = snapshot?.head ?? null
     const branches: readonly BranchRef[] = snapshot?.branches ?? []
     const isNoRepo = snapshotError?.code === 'not-a-repository'
+    const worktreeRoot = snapshot?.repo.isWorktree === true ? snapshot.repo.root : undefined
     const status = snapshot === null
       ? null
       : [
@@ -982,6 +984,7 @@ export function createGitPanel(runtime: GitWindowApi): (props: GitPanelProps) =>
             },
             ...items.map(item => React.createElement('option', { key: item.workspaceId, value: item.workspaceId }, item.title || item.path)),
           ),
+        worktreeRoot === undefined ? null : React.createElement(WorktreeBadge, { root: worktreeRoot }),
         React.createElement('span', { className: 'dgw-spacer' }),
         compactHeader || status === null ? null : React.createElement('span', { className: 'dgw-status' }, status),
         React.createElement('button', {

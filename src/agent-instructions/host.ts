@@ -58,6 +58,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from '../git-workspace/host-http'
 import {
@@ -1025,10 +1026,10 @@ export function installAgentInstructionsHost(ctx: Context): void {
   const webServer = lookup<WebServerService>(ctx, 'webServer')
   if (webServer === undefined) return
 
-  const handler = async (request: RouteRequest, response: RouteResponse): Promise<void> => {
-    // The route family carries no server-side auth token; only a request from
-    // this machine, addressed to a loopback Host, may reach a file at all.
-    if (!isTrustedRequest(request)) {
+  const handler = async (request: RouteRequest, response: RouteResponse, peer?: RoutePeer): Promise<void> => {
+    // The handler runs after DSH's authenticated route gate; a request from
+    // an admitted peer may use any authority the deployment trusts.
+    if (!isTrustedRequest(request, peer)) {
       sendFailure(response, 403, 'not-trusted', '仅允许本机同源请求访问指令文件')
       return
     }

@@ -213,7 +213,7 @@ export interface ContinueOperationAction {
 }
 
 /** One parsed write action. */
-export type GitAction =
+export type GitAction = (
   | StageAction
   | UnstageAction
   | DiscardAction
@@ -237,6 +237,10 @@ export type GitAction =
   | TagCreateAction
   | TagDeleteAction
   | ContinueOperationAction
+) & {
+  /** Session whose current work tree the action targets, when called from a Session-scoped page. */
+  readonly sessionId?: string | undefined
+}
 
 /** Validation result for one raw action body. */
 export type ActionParseResult =
@@ -323,12 +327,15 @@ function readWorkspace(record: Record<string, unknown>): string | undefined {
   return value.trim()
 }
 
+/** Longest Session id accepted in an action body. */
+const MAX_SESSION_ID_LENGTH = 200
+
 /**
- * Parse one raw `/action` (or `/confirm`) body.
+ * Parse the action fields of one raw body.
  * @param input - decoded JSON.
- * @returns the typed action, or the first rejected field.
+ * @returns the typed action without its optional Session routing field.
  */
-export function parseActionRequest(input: unknown): ActionParseResult {
+function parseActionBody(input: unknown): ActionParseResult {
   const record = asRecord(input)
   if (record === undefined) {
     return { ok: false, code: 'invalid-request', message: 'the request body must be a JSON object' }
@@ -562,6 +569,28 @@ export function parseActionRequest(input: unknown): ActionParseResult {
     default:
       return { ok: false, code: 'unsupported-action', message: `unsupported action: ${String(kind)}` }
   }
+}
+
+/**
+ * Parse one raw `/action` (or `/confirm`) body, including the optional Session
+ * whose current work tree the action targets.
+ * @param input - decoded JSON.
+ * @returns the typed action, or the first rejected field.
+ */
+export function parseActionRequest(input: unknown): ActionParseResult {
+  const parsed = parseActionBody(input)
+  if (!parsed.ok) return parsed
+  const record = asRecord(input)
+  const raw = record === undefined ? undefined : record['sessionId']
+  if (raw === undefined) return parsed
+  if (typeof raw !== 'string') {
+    return { ok: false, code: 'invalid-request', message: '"sessionId" must be a non-empty string' }
+  }
+  const sessionId = raw.trim()
+  if (sessionId === '' || sessionId.length > MAX_SESSION_ID_LENGTH || /[\u0000-\u001f\u007f]/.test(sessionId)) {
+    return { ok: false, code: 'invalid-request', message: '"sessionId" must be a non-empty string' }
+  }
+  return { ok: true, action: { ...parsed.action, sessionId } }
 }
 
 /** Stable fingerprint for a sorted path batch. */

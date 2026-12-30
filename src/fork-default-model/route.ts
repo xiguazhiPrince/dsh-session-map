@@ -15,6 +15,7 @@ import {
   sendJson,
   type RouteRequest,
   type RouteResponse,
+  type RoutePeer,
   type WebServerService,
 } from '../git-workspace/host-http'
 import { parseForkModel } from './model'
@@ -40,8 +41,8 @@ export function installForkDefaultModelHost(ctx: Context, store: ForkModelStore)
   const webServer = (ctx as unknown as ServiceLocator).get('webServer') as WebServerService | undefined
   if (webServer === undefined) return
 
-  const handler = async (request: RouteRequest, response: RouteResponse): Promise<void> => {
-    if (!isTrustedRequest(request)) {
+  const handler = async (request: RouteRequest, response: RouteResponse, peer?: RoutePeer): Promise<void> => {
+    if (!isTrustedRequest(request, peer)) {
       failure(response, 403, 'forbidden', '仅允许本机同源请求修改 fork 默认模型')
       return
     }

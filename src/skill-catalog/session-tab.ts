@@ -85,7 +85,7 @@ export interface SessionSkillRuntime {
 export function createSessionSkillRuntime(ctx: Context): SessionSkillRuntime {
   return {
     async list(sessionId: string, signal: AbortSignal): Promise<readonly SessionSkillEntryLike[]> {
-      const remote = lookup<SessionSkillRemote>(ctx, 'remote.skills')
+      const remote = lookup<SessionSkillRemote>(ctx, 'remote:skills')
       if (remote === undefined) {
         throw new Error('技能服务不可用：当前组合没有挂载 remote.skills')
       }

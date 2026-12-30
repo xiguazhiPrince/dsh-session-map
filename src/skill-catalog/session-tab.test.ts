@@ -64,7 +64,7 @@ function render(overrides: Partial<SessionSkillsPageProps> = {}): string {
  */
 function contextWith(remote: unknown): Context {
   return {
-    get: (name: string) => name === 'remote.skills' ? remote : undefined,
+    get: (name: string) => name === 'remote:skills' ? remote : undefined,
   } as unknown as Context
 }
 

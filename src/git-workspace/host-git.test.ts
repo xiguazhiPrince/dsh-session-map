@@ -40,8 +40,12 @@ afterEach(async () => {
 })
 
 /** The probe stdout the Host parses, pointed at one real directory. */
-function probeOutput(topLevel: string): string {
-  return ['true', topLevel, '', 'false', join(topLevel, '.git'), '.git'].join('\n') + '\n'
+function probeOutput(
+  topLevel: string,
+  gitDir: string = join(topLevel, '.git'),
+  commonDir = '.git',
+): string {
+  return ['true', topLevel, '', 'false', gitDir, commonDir].join('\n') + '\n'
 }
 
 /** The eight marker paths the Host asks `--git-path` for. */
@@ -57,8 +61,8 @@ const MARKER_OUTPUT = [
 ].join('\n') + '\n'
 
 /** Boot one harness with the plugin's routes installed. */
-function harness(fake: FakeSubprocess, workspace: string) {
-  const created = createHostHarness(fake, workspace)
+function harness(fake: FakeSubprocess, workspace: string, extra: Readonly<Record<string, unknown>> = {}) {
+  const created = createHostHarness(fake, workspace, extra)
   installGitWorkspaceHost(created.ctx as unknown as Context)
   return created
 }
@@ -255,6 +259,26 @@ describe('GET /snapshot', () => {
     })
     expect(response.status).toBe(403)
     expect(subprocess.spawns).toHaveLength(0)
+  })
+
+  it('serves an authenticated request from a trusted non-loopback authority', async () => {
+    const workspace = await makeWorkspace()
+    const fake = new FakeSubprocess().queueOutcome(
+      { stdout: probeOutput(workspace) },
+      { stdout: STATUS_V2 },
+      { stdout: FOR_EACH_REF },
+      { stdout: MARKER_OUTPUT },
+      { stdout: 'origin\thttps://example.com/r.git (fetch)\n' },
+    )
+    const { server } = harness(fake, workspace)
+    const response = await invokeRoute(server, {
+      path: '/plugin-git-workspace/snapshot?workspaceId=workspace-1',
+      host: 'x-pc.tail2bf406.ts.net',
+      origin: 'https://x-pc.tail2bf406.ts.net',
+      identity: { id: 'peer-1' },
+    })
+    expect(response.status).toBe(200)
+    expect((response.json as { ok: boolean }).ok).toBe(true)
   })
 })
 
@@ -800,6 +824,28 @@ describe('route surface', () => {
     expect((state.json as { ok: boolean }).ok).toBe(true)
   })
 
+  it('reports the new workspace main directory after a clone', async () => {
+    const parent = await makeWorkspace()
+    const fake = new FakeSubprocess().queueOutcome({ exitCode: 0 })
+    const { server, workspaces } = harness(fake, parent)
+    const response = await invokeRoute(server, {
+      method: 'POST',
+      path: '/plugin-git-workspace/clone',
+      body: { url: 'https://example.com/group/repo.git', parentDir: parent, shallow: true },
+    })
+    expect(response.status).toBe(200)
+    const body = response.json as {
+      ok: boolean
+      targetPath: string
+      workspace: { path: string; title: string }
+    }
+    expect(body.ok).toBe(true)
+    expect(body.workspace.path).toBe(body.targetPath)
+    const added = workspaces.list().find(row => row.title !== 'repo')
+    expect(added).toBeDefined()
+    expect(body.workspace.path).toBe(workspaces.environments.mainDirectory(added?.defaultEnvironmentId ?? ''))
+  })
+
   it('previews the commits and files above the branch upstream', async () => {
     const workspace = await makeWorkspace()
     const fake = new FakeSubprocess().queueOutcome(
@@ -821,5 +867,113 @@ describe('route surface', () => {
     expect(preview.upstream).toBe('origin/master')
     expect(preview.commits.length).toBeGreaterThan(0)
     expect(preview.files.length).toBeGreaterThan(0)
+  })
+})
+
+describe('linked worktree and Session worktree', () => {
+  it('reports isWorktree when the git dir differs from the common dir', async () => {
+    const workspace = await makeWorkspace()
+    const commonDir = join(workspace, '.git')
+    const gitDir = join(commonDir, 'worktrees', 'wt')
+    const fake = new FakeSubprocess().queueOutcome(
+      { stdout: probeOutput(workspace, gitDir, commonDir) },
+      { stdout: STATUS_V2 },
+      { stdout: FOR_EACH_REF },
+      { stdout: MARKER_OUTPUT },
+      { stdout: 'origin\thttps://example.com/r.git (fetch)\n' },
+    )
+    const { server } = harness(fake, workspace)
+    const response = await invokeRoute(server, { path: '/plugin-git-workspace/snapshot?workspaceId=workspace-1' })
+    expect(response.status).toBe(200)
+    const repo = (response.json as { snapshot: { repo: { root: string; isWorktree: boolean } } }).snapshot.repo
+    expect(repo.root).toBe(workspace)
+    expect(repo.isWorktree).toBe(true)
+  })
+
+  it('follows the Session working directory into its linked worktree', async () => {
+    const workspace = await makeWorkspace()
+    const worktree = await makeWorkspace()
+    const commonDir = join(workspace, '.git')
+    const gitDir = join(commonDir, 'worktrees', 'wt')
+    const fake = new FakeSubprocess().queueOutcome(
+      { stdout: probeOutput(worktree, gitDir, commonDir) },
+      { stdout: STATUS_V2 },
+      { stdout: FOR_EACH_REF },
+      { stdout: MARKER_OUTPUT },
+      { stdout: 'origin\thttps://example.com/r.git (fetch)\n' },
+    )
+    const { server } = harness(fake, workspace, {
+      sessionQuery: {
+        observeSession: async () => ({
+          header: { id: 'session-1', cwd: worktree },
+          projections: { values: { workingDirectory: worktree, workingDirectoryHost: null } },
+        }),
+      },
+    })
+    const response = await invokeRoute(server, {
+      path: '/plugin-git-workspace/snapshot?workspaceId=workspace-1&sessionId=session-1',
+    })
+    expect(response.status).toBe(200)
+    const snapshot = (response.json as {
+      snapshot: { repo: { root: string; gitDir: string; isWorktree: boolean }; head: { branch: string } }
+    }).snapshot
+    expect(snapshot.repo.root).toBe(worktree)
+    expect(snapshot.repo.gitDir).toBe(gitDir)
+    expect(snapshot.repo.isWorktree).toBe(true)
+    expect(snapshot.head.branch).toBe('main')
+  })
+
+  it('falls back to the Workspace when the Session directory is not a repository', async () => {
+    const workspace = await makeWorkspace()
+    const notRepo = await makeWorkspace()
+    const fake = new FakeSubprocess().queueOutcome(
+      { exitCode: 128, stderr: 'fatal: not a git repository (or any of the parent directories): .git' },
+      { stdout: probeOutput(workspace) },
+      { stdout: STATUS_V2 },
+      { stdout: FOR_EACH_REF },
+      { stdout: MARKER_OUTPUT },
+      { stdout: 'origin\thttps://example.com/r.git (fetch)\n' },
+    )
+    const { server } = harness(fake, workspace, {
+      sessionQuery: {
+        observeSession: async () => ({
+          header: { id: 'session-1', cwd: notRepo },
+          projections: { values: { workingDirectory: notRepo, workingDirectoryHost: null } },
+        }),
+      },
+    })
+    const response = await invokeRoute(server, {
+      path: '/plugin-git-workspace/snapshot?workspaceId=workspace-1&sessionId=session-1',
+    })
+    expect(response.status).toBe(200)
+    const repo = (response.json as { snapshot: { repo: { root: string; isWorktree: boolean } } }).snapshot.repo
+    expect(repo.root).toBe(workspace)
+    expect(repo.isWorktree).toBe(false)
+  })
+
+  it('runs a write action against the Session worktree when sessionId is sent', async () => {
+    const workspace = await makeWorkspace()
+    const worktree = await makeWorkspace()
+    const commonDir = join(workspace, '.git')
+    const gitDir = join(commonDir, 'worktrees', 'wt')
+    const fake = new FakeSubprocess().queueOutcome(
+      { stdout: probeOutput(worktree, gitDir, commonDir) },
+      { stdout: '' },
+    )
+    const { server } = harness(fake, workspace, {
+      sessionQuery: {
+        observeSession: async () => ({
+          header: { id: 'session-1', cwd: worktree },
+          projections: { values: { workingDirectory: worktree, workingDirectoryHost: null } },
+        }),
+      },
+    })
+    const response = await invokeRoute(server, {
+      method: 'POST',
+      path: '/plugin-git-workspace/action',
+      body: { kind: 'stage', workspaceId: 'workspace-1', sessionId: 'session-1', paths: ['a.txt'] },
+    })
+    expect(response.status).toBe(200)
+    expect(fake.spawns.at(-1)?.argv).toEqual(expect.arrayContaining(['-C', worktree]))
   })
 })

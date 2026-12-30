@@ -258,6 +258,21 @@ describe('GitRightbarLayout', () => {
     expect(markup).toContain('class="dgw-rb__top dgw-rb__top--compact"')
   })
 
+  it('marks a linked worktree in the toolbar', () => {
+    const markup = renderToStaticMarkup(React.createElement(GitRightbarLayout, {
+      size: { width: 1_200, height: 900 },
+      workspaceLabel: 'dsh-session-map',
+      model: makeModel({
+        snapshot: { ...SNAPSHOT, repo: { ...SNAPSHOT.repo, isWorktree: true } },
+      }),
+      onFullscreen: noop,
+      onClose: noop,
+    }))
+    expect(markup).toContain('dgw-rb__chip--worktree')
+    expect(markup).toContain('工作树')
+    expect(markup).toContain('当前是链接工作树（git worktree）：/repo')
+  })
+
   it('moves the commit panel into a drawer when the pane is too narrow for both', () => {
     const markup = bodyOnly(renderToStaticMarkup(React.createElement(GitRightbarLayout, {
       size: { width: 560, height: 700 },

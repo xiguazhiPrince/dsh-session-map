@@ -57,6 +57,7 @@ export interface SlotsService {
 
 /** One guide-page capsule a tab type offers. */
 export interface SidebarRightGuideEntry {
+  readonly id: string
   readonly order: number
   readonly title: () => string
   readonly description?: (() => string) | undefined
@@ -135,7 +136,7 @@ export function createTypeClaimer(
       }
       const definition: SidebarRightTabDefinition = guideTitle === undefined
         ? { id, kind, title }
-        : { id, kind, title, guide: [{ order: 20, title: guideTitle, description: guideDescription }] }
+        : { id, kind, title, guide: [{ id: 'open', order: 20, title: guideTitle, description: guideDescription }] }
       return tabs.register(definition)
     }
   }

@@ -98,7 +98,27 @@ function services(
   return {
     skills,
     presets,
-    workspaces: workspaces === undefined ? undefined : { list: () => workspaces },
+    workspaces: workspaces === undefined ? undefined : fakeWorkspaceRegistry(workspaces),
+  }
+}
+
+/** Build a DSH 0.4-shaped registry over test rows that still name their path directly. */
+function fakeWorkspaceRegistry(workspaces: readonly FakeWorkspace[]): NonNullable<CatalogServices['workspaces']> {
+  const directories = new Map<string, string>()
+  const rows = workspaces.map((workspace) => {
+    const environmentId = `environment-${workspace.id}`
+    directories.set(environmentId, workspace.path)
+    return { id: workspace.id, defaultEnvironmentId: environmentId, title: workspace.title }
+  })
+  return {
+    list: () => rows,
+    environments: {
+      mainDirectory: (id: string): string => {
+        const directory = directories.get(id)
+        if (directory === undefined) throw new Error(`unknown environment "${id}"`)
+        return directory
+      },
+    },
   }
 }
 
@@ -243,7 +263,10 @@ describe('installSkillCatalogHost', () => {
     const route: { current?: CapturedRoute } = {}
     const ctx = fakeContext({
       skills,
-      workspaceRegistry: { list: () => [{ id: 'w1', path: join(repo, 'repo'), title: 'repo' }] },
+      workspaceRegistry: {
+        list: () => [{ id: 'w1', defaultEnvironmentId: 'environment-w1', title: 'repo' }],
+        environments: { mainDirectory: () => join(repo, 'repo') },
+      },
     }, route)
     installSkillCatalogHost(ctx)
     expect(route.current?.path).toBe('/plugin-skill-catalog')

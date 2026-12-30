@@ -43,6 +43,8 @@ export interface SnapshotResult {
 /** Log round-trip parameters. */
 export interface LogRequest {
   readonly workspaceId: string
+  /** Session whose current work tree the request targets, when Session-scoped. */
+  readonly sessionId?: string | undefined
   readonly ref?: string | undefined
   readonly limit?: number | undefined
   readonly skip?: number | undefined
@@ -62,6 +64,8 @@ export interface CommitResult {
 /** Diff round-trip parameters. */
 export interface DiffRequest {
   readonly workspaceId: string
+  /** Session whose current work tree the request targets, when Session-scoped. */
+  readonly sessionId?: string | undefined
   readonly hash?: string | undefined
   /** Optional older revision: diff from this commit to `hash`. */
   readonly from?: string | undefined
@@ -86,12 +90,12 @@ export interface PushPreviewResult {
 
 /** Everything the panel asks the Host. */
 export interface GitWindowApi {
-  snapshot(workspaceId: string, signal?: AbortSignal): Promise<SnapshotResult>
+  snapshot(workspaceId: string, signal?: AbortSignal, sessionId?: string): Promise<SnapshotResult>
   log(request: LogRequest, signal?: AbortSignal): Promise<LogPayload>
-  commit(workspaceId: string, hash: string, signal?: AbortSignal): Promise<CommitResult>
+  commit(workspaceId: string, hash: string, signal?: AbortSignal, sessionId?: string): Promise<CommitResult>
   diff(request: DiffRequest, signal?: AbortSignal): Promise<DiffResult>
   /** Commits and files a push would send above the current upstream. */
-  pushPreview(workspaceId: string, signal?: AbortSignal): Promise<PushPreviewResult>
+  pushPreview(workspaceId: string, signal?: AbortSignal, sessionId?: string): Promise<PushPreviewResult>
   /** Ask the Host for a single-use confirmation token. */
   confirm(action: GitAction, signal?: AbortSignal): Promise<{ readonly token: string; readonly expiresAt: number }>
   /** Execute one write action; network actions answer with a background job. */
@@ -259,9 +263,9 @@ async function postJson<T>(path: string, body: unknown, signal?: AbortSignal): P
 /** Build the live runtime over `fetch`. */
 export function createGitWindowRuntime(): GitWindowApi {
   return {
-    async snapshot(workspaceId: string, signal?: AbortSignal): Promise<SnapshotResult> {
+    async snapshot(workspaceId: string, signal?: AbortSignal, sessionId?: string): Promise<SnapshotResult> {
       return await getJson<SnapshotResult>(
-        `${ROUTE}/snapshot${queryString({ workspaceId })}`,
+        `${ROUTE}/snapshot${queryString({ workspaceId, sessionId })}`,
         signal,
       )
     },
@@ -269,6 +273,7 @@ export function createGitWindowRuntime(): GitWindowApi {
       return await getJson<LogPayload>(
         `${ROUTE}/log${queryString({
           workspaceId: request.workspaceId,
+          sessionId: request.sessionId,
           ref: request.ref,
           limit: request.limit,
           skip: request.skip,
@@ -281,9 +286,9 @@ export function createGitWindowRuntime(): GitWindowApi {
         signal,
       )
     },
-    async commit(workspaceId: string, hash: string, signal?: AbortSignal): Promise<CommitResult> {
+    async commit(workspaceId: string, hash: string, signal?: AbortSignal, sessionId?: string): Promise<CommitResult> {
       return await getJson<CommitResult>(
-        `${ROUTE}/commit${queryString({ workspaceId, hash })}`,
+        `${ROUTE}/commit${queryString({ workspaceId, hash, sessionId })}`,
         signal,
       )
     },
@@ -291,6 +296,7 @@ export function createGitWindowRuntime(): GitWindowApi {
       const payload = await getJson<DiffPayload>(
         `${ROUTE}/diff${queryString({
           workspaceId: request.workspaceId,
+          sessionId: request.sessionId,
           hash: request.hash,
           from: request.from,
           file: request.file,
@@ -301,9 +307,9 @@ export function createGitWindowRuntime(): GitWindowApi {
       )
       return payload
     },
-    async pushPreview(workspaceId: string, signal?: AbortSignal): Promise<PushPreviewResult> {
+    async pushPreview(workspaceId: string, signal?: AbortSignal, sessionId?: string): Promise<PushPreviewResult> {
       return await getJson<PushPreviewResult>(
-        `${ROUTE}/push-preview${queryString({ workspaceId })}`,
+        `${ROUTE}/push-preview${queryString({ workspaceId, sessionId })}`,
         signal,
       )
     },
@@ -325,5 +331,30 @@ export function createGitWindowRuntime(): GitWindowApi {
       const payload = await postJson<{ readonly job: GitJobView }>(`${ROUTE}/cancel`, { id }, signal)
       return payload.job
     },
+  }
+}
+
+/**
+ * Bind one Git runtime to a Session.
+ *
+ * Every round-trip then carries the Session id, so the Host prefers that
+ * Session's current working tree (for example a linked worktree) over the
+ * Workspace's main directory. The page keeps using the Workspace id for the
+ * Workspace row and its label.
+ * @param runtime - the Session-independent runtime.
+ * @param sessionId - the Session this page renders for.
+ * @returns a runtime whose requests are scoped to that Session.
+ */
+export function scopeGitRuntimeToSession(runtime: GitWindowApi, sessionId: string): GitWindowApi {
+  return {
+    snapshot: (workspaceId, signal) => runtime.snapshot(workspaceId, signal, sessionId),
+    log: (request, signal) => runtime.log({ ...request, sessionId }, signal),
+    commit: (workspaceId, hash, signal) => runtime.commit(workspaceId, hash, signal, sessionId),
+    diff: (request, signal) => runtime.diff({ ...request, sessionId }, signal),
+    pushPreview: (workspaceId, signal) => runtime.pushPreview(workspaceId, signal, sessionId),
+    confirm: (action, signal) => runtime.confirm({ ...action, sessionId }, signal),
+    action: (action, confirmToken, signal) => runtime.action({ ...action, sessionId }, confirmToken, signal),
+    job: (id, signal) => runtime.job(id, signal),
+    cancelJob: (id, signal) => runtime.cancelJob(id, signal),
   }
 }

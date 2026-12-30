@@ -67,10 +67,15 @@ export interface RemoteRef {
   readonly url: string
 }
 
-/** One resolved repository: root, git directory and execution platform. */
+/** One resolved repository: root, git directories and execution platform. */
 export interface ResolvedRepo {
   readonly root: string
+  /** The worktree-specific git directory (`.git` or `.git/worktrees/<name>`). */
   readonly gitDir: string
+  /** The shared common directory holding refs and objects (equal to gitDir outside linked worktrees). */
+  readonly commonDir: string
+  /** True when this checkout is a linked worktree (`git worktree add`). */
+  readonly isWorktree: boolean
   readonly platform: GitPlatform
 }
 

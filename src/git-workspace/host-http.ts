@@ -1,10 +1,11 @@
 /**
  * Shared HTTP plumbing for the plugin's Host routes: the structural request and
- * response views, the JSON writer, the bounded body reader, and the loopback
- * trust gate every route family runs first.
+ * response views, the JSON writer, the bounded body reader, and the trust gate
+ * every route family runs first.
  *
- * Plugin routes bypass the web server's authenticated document layer, so the
- * trust gate is the only thing between a local page and git on this machine.
+ * A DSH 0.4+ handler runs after the web server admitted an authenticated Peer
+ * and trusts that deployment authority policy (including `--trusted-host` and
+ * reverse proxies); without one, the loopback rule stays the floor.
  *
  * @module dsh-session-map/git-workspace/host-http
  */
@@ -32,11 +33,17 @@ export interface RouteResponse {
   on(event: 'close', listener: () => void): unknown
 }
 
+/** The admitted identity a DSH 0.4+ route handler receives as its third argument. */
+export interface RoutePeer {
+  readonly id?: unknown
+  readonly principal?: unknown
+}
+
 /** One web-server route registration. */
 export interface WebRoute {
   readonly kind: 'exact' | 'prefix'
   readonly path: string
-  readonly handler: (request: RouteRequest, response: RouteResponse) => void | Promise<void>
+  readonly handler: (request: RouteRequest, response: RouteResponse, peer?: RoutePeer) => void | Promise<void>
 }
 
 /** The web-server service this plugin registers into. */
@@ -98,14 +105,32 @@ export function isLoopbackAddress(address: string): boolean {
 /**
  * Whether a request may reach one of this plugin's route families.
  *
- * The socket peer decides first: a LAN or public bind must not let a remote
- * raw-HTTP client spoof a loopback Host header and drive git on this machine.
+ * DSH 0.4+ admits an authenticated Host owner before a route handler runs and
+ * hands the admitted Peer to the handler. A handler that received that Peer
+ * accepts any authority the deployment trusts (`--trusted-host`, a reverse
+ * proxy, tailscale serve); only a same-origin Origin header is still enforced.
+ * Without a Peer (a thin or older composition), the loopback rule remains the
+ * floor: a LAN or public bind must not let a remote raw-HTTP client spoof a
+ * loopback Host header and drive git on this machine.
  * @param request - incoming request.
+ * @param peer - the authenticated peer DSH admitted, when the route is protected.
  * @returns true when the request is same-machine and same-origin.
  */
-export function isTrustedRequest(request: RouteRequest): boolean {
-  const peer = request.socket?.remoteAddress
-  if (peer === undefined || !isLoopbackAddress(peer)) return false
+export function isTrustedRequest(request: RouteRequest, peer?: RoutePeer): boolean {
+  if (peer !== undefined) {
+    const host = headerValue(request, 'host')
+    const origin = headerValue(request, 'origin')
+    if (origin === undefined) return true
+    if (host === undefined || host === '') return false
+    try {
+      return new URL(origin).host === host
+    } catch {
+      return false
+    }
+  }
+
+  const remoteAddress = request.socket?.remoteAddress
+  if (remoteAddress === undefined || !isLoopbackAddress(remoteAddress)) return false
 
   const host = headerValue(request, 'host')
   if (host === undefined || host === '') return false

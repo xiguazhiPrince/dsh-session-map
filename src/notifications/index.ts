@@ -270,9 +270,9 @@ export function installNotifications(ctx: Context): void {
     NotificationsSettings,
   )), 'notifications: settings section')
 
-  ctx.inject(['sessions', 'uiSession', 'uiSession.sessionStatus'], (scope) => {
+  ctx.inject(['sessions', 'uiSession', 'uiSession:sessionStatus'], (scope) => {
     const sessions = lookup<SessionsLike>(scope, 'sessions')
-    const statusTable = lookup<SessionStatusTableLike>(scope, 'uiSession.sessionStatus')
+    const statusTable = lookup<SessionStatusTableLike>(scope, 'uiSession:sessionStatus')
     if (sessions === undefined || statusTable === undefined) return
     const watcher = createCompletionWatcher({
       rows: () => sessions.list.getSnapshot().byId,
